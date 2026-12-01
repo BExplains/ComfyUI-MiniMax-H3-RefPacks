@@ -86,26 +86,34 @@ def _entry(kind, latent, vision, timestamps=None, **details):
 class BExplainsH3EncodeImages:
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"vae": ("VAE",), "images": ("IMAGE",), "name": ("STRING", {"default": "character"}),
-                             "reference_megapixels": ("FLOAT", {"default": 0.3, "min": 0.01, "max": 8.0, "step": 0.05})}}
+        image_input = ("IMAGE", {"tooltip": "Accepts one image or a batch. Connect differently sized images to separate inputs to preserve their framing."})
+        return {"required": {"vae": ("VAE",), "images": image_input, "name": ("STRING", {"default": "character"}),
+                             "reference_megapixels": ("FLOAT", {"default": 0.3, "min": 0.01, "max": 8.0, "step": 0.05})},
+                "optional": {f"image_{i}": image_input for i in range(2, 65)}}
     RETURN_TYPES = (PACK_TYPE,)
     RETURN_NAMES = ("refpack",)
     FUNCTION = "encode"
     CATEGORY = CATEGORY
     DESCRIPTION = "Encode each image once and reuse the same saved pack with H3 Image or H3 Ref2VA. Preparation is detected from the connected native H3 VAE; no model selection is needed."
 
-    def encode(self, vae, images, name, target=None, reference_megapixels=0.3):
+    def encode(self, vae, images, name, target=None, reference_megapixels=0.3, **kwargs):
         task = _vae_target(vae, target)
+        batches = [images] + [kwargs[f"image_{i}"] for i in range(2, 65) if kwargs.get(f"image_{i}") is not None]
+        individual_images = []
+        for batch in batches:
+            if not isinstance(batch, torch.Tensor) or batch.ndim != 4 or batch.shape[0] < 1 or batch.shape[-1] < 3:
+                raise ValueError("Each image input must be a nonempty IMAGE batch [N,H,W,C] with RGB channels.")
+            individual_images.extend(batch[i:i+1] for i in range(batch.shape[0]))
         entries = []
         if task == "h3_image":
             from comfy_extras.nodes_minimax_h3 import _image_refs, _size_short_edge
             # Use the native image model's separate vision and VAE sizing.
-            refs = {f"image_{i+1}": images[i:i+1] for i in range(images.shape[0])}
+            refs = {f"image_{i+1}": image for i, image in enumerate(individual_images)}
             _, visions, blocks = _image_refs(refs, vae, lambda w,h: _size_short_edge(w,h,1024,1024), lambda w,h: _size_short_edge(w,h,1024,2048))
             entries = [_entry("image", b["latent"], v) for b,v in zip(blocks, visions)]
         else:
-            for i in range(images.shape[0]):
-                pixels = _resize_area(images[i:i+1], reference_megapixels, short_edge=2048)
+            for image in individual_images:
+                pixels = _resize_area(image, reference_megapixels, short_edge=2048)
                 entries.append(_entry("image", vae.encode(pixels), pixels))
         return (_pack(name, task, entries, vae),)
 

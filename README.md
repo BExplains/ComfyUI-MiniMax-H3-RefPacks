@@ -141,11 +141,13 @@ Match prompt format, Auto Outfit and Allow Raw Prompt to the receiver. Inspector
 
 | Node / internal ID | Main inputs | Output and behavior |
 | --- | --- | --- |
-| **Encode H3 Image Refpack** / `BExplainsH3EncodeImages` | `vae`, `images`, `name`, `reference_megapixels` | One RefPack with a separate entry for each batch image; VAE type selects preparation path |
+| **Encode H3 Image Refpack** / `BExplainsH3EncodeImages` | `vae`, `image` (internal name `images`), expanding `image_2`… inputs, `name`, `reference_megapixels` | One RefPack containing all images in socket order, then batch order; each input accepts a single image or batch |
 | **Encode H3 Video Refpack** / `BExplainsH3EncodeVideo` | `vae`, decoded `frames`, source `fps`, `name`, `reference_megapixels`, `frame_policy` | One video RefPack; resamples to 24 fps and pads or trims to `17n + 5` |
 | **Encode H3 Audio Refpack** / `BExplainsH3EncodeAudio` | `audio_vae`, `audio`, `name` | One audio RefPack; native audio encoding/resampling path |
 | **BExplains Pack Existing H3 Latent** / `BExplainsH3PackLatent` | `latent`, matching `vision_images`, `kind`, `name`, `fps` | Wraps matching cached data without another VAE encode |
 | **BExplains Import H3 RefMod** / `BExplainsH3ImportRefMod` | `filename`, `vae`, `name`, optional original images/frames | Limited one-time import of standalone full-encode image/video RefMods |
+
+Connect differently sized images to separate image inputs to preserve their framing. More sockets appear as you connect images, up to 64 inputs. Each image is resized independently using the existing H3 preparation rules; images are never cropped or resized to match a different socket. Existing batch connections and saved workflows remain supported. This cannot restore content already cropped by an upstream batching node.
 
 Preparation outputs `BEXPLAINS_REFPACK`. Use the shared Save/Load RefPack and Add RefPack nodes to store and assemble it.
 

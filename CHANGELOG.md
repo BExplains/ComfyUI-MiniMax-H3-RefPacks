@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0 — 2026-11-30
+
+- Add expanding image inputs to Encode H3 Image Refpack. Each socket accepts one image or a batch; independently sized inputs are collected into one RefPack without resizing them to match each other. Preserve the existing `images` input and widget order for saved workflows.
+
 ## 1.1.3 — 2026-11-27
 
 - Remove the unnecessary PH3ImageVAE rejection and classify it as an H3 image VAE. Image encoding and still-output selection now accept it; video output still requires a video-capable VAE.
