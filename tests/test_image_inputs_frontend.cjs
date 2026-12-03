@@ -29,7 +29,7 @@ function flush() { while(tasks.length) tasks.shift()(); }
 extension.beforeRegisterNodeDef(Node,{name:'BExplainsH3EncodeImages'});
 const n=new Node(); n.onNodeCreated(); flush();
 assert.deepEqual(n.inputs.map(i=>i.name),['vae','images','image_2','name']);
-assert.equal(n.inputs[1].label,'image');
+assert.equal(n.inputs[1].label,'Image');
 n.inputs[2].link=4; n.onConnectionsChange(); flush();
 assert.equal(n.inputs.at(-1).name,'image_3');
 n.inputs.at(-1).link=5; n.onConnectionsChange(); flush();

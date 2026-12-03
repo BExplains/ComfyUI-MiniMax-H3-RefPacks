@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — 2026-12-03
+
+- Add workflow-only aliases to Add RefPack; preserve aliases across reference chains and merges, reject duplicates, and omit aliases from saved bundles.
+- Add H3 filtering by positive shot prompt, with alias resolution before native slot remapping and matching filtered inspector outputs.
+
+- Match aliases and numbered tags case-insensitively. Use readable English socket and control labels.
+- Default Use Only Referenced Packs on for new nodes; preserve saved choices and turn it off when loading older workflows without the setting.
+
 ## 1.2.0 — 2026-11-30
 
 - Add expanding image inputs to Encode H3 Image Refpack. Each socket accepts one image or a batch; independently sized inputs are collected into one RefPack without resizing them to match each other. Preserve the existing `images` input and widget order for saved workflows.

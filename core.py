@@ -6,7 +6,7 @@ import re
 import torch
 
 TARGETS = ("h3", "h3_video", "h3_image")
-from bexplains_refpacks.core import FORMAT, VERSION, add_pack, empty_set, subject_numbers
+from bexplains_refpacks.core import FORMAT, VERSION, add_pack, empty_set, subject_numbers, validate_aliases
 
 
 def model_target(model):
@@ -129,8 +129,8 @@ def reference_window(references, output_frames, compress_motion=False):
 
 def reference_layout(references):
     """One ordering/numbering implementation for inspection and conditioning."""
-    if not references or not references.get("groups"):
-        raise ValueError("Add at least one reference pack.")
+    if not isinstance(references, dict) or not isinstance(references.get("groups"), list):
+        raise ValueError("Connect a valid reference chain.")
     counters = {"image":0, "video":0, "audio":0}
     for kind in ("image", "video", "audio"):
         for gi,g in enumerate(references["groups"]):
@@ -162,7 +162,79 @@ def is_raw_prompt(prompt):
     return isinstance(value, dict) and bool(RAW_PROMPT_SECTIONS.intersection(value))
 
 
+def select_references(references, prompt, use_only_referenced=False):
+    """Resolve workflow aliases and select whole groups before native slot numbering."""
+    validate_aliases(references)
+    if is_raw_prompt(prompt):
+        if use_only_referenced:
+            raise ValueError("Use only referenced groups requires a plain shot instruction, not a raw structured prompt.")
+        return references, prompt, ""
+    groups = references["groups"]
+    subjects = subject_numbers(references)
+    layout = list(reference_layout(references))
+    labels = {i: [] for i in range(len(groups))}
+    tags = {}
+    for gi, ei, entry, label in layout:
+        labels[gi].append(label)
+        tags[label] = gi
+    aliases = {}
+    for gi, group in enumerate(groups):
+        role = group["role"]
+        if gi in subjects:
+            tags[f"<Subject {subjects[gi]}>"] = gi
+        if role in ("character", "item", "motion", "outfit", "location", "style"):
+            tags[f"<{role.title()} {group['role_id']}>"] = gi
+        if group.get("alias"):
+            tag = f"<{group['alias']}>"
+            tags[tag] = gi
+            aliases[tag] = gi
+    outfits = [i for i, g in enumerate(groups) if g["role"] == "outfit"]
+    if len(outfits) == 1:
+        tags["<Picture N>"] = outfits[0]
+    tokens = re.findall(r"<[^<>]+>", prompt)
+    canonical_tags = {tag.casefold(): tag for tag in tags}
+    for token in tokens:
+        if token.casefold() not in canonical_tags:
+            raise ValueError(f"Prompt refers to missing {token}. Check the reference map or alias spelling.")
+    selected = {tags[canonical_tags[token.casefold()]] for token in tokens} if use_only_referenced else set(range(len(groups)))
+    indices = [i for i in range(len(groups)) if i in selected]
+    result = dict(references, groups=[dict(groups[i]) for i in indices])
+    # Freeze legacy inferred subject IDs before removing groups.
+    for new_index, old_index in enumerate(indices):
+        if old_index in subjects:
+            result["groups"][new_index]["subject_id"] = subjects[old_index]
+    new_labels = {old: [] for old in indices}
+    remap = {}
+    old_entry_labels = {(gi, ei): label for gi, ei, _, label in layout}
+    for gi, ei, entry, label in reference_layout(result):
+        old_index = indices[gi]
+        new_labels[old_index].append(label)
+        remap[old_entry_labels[(old_index, ei)]] = label
+    for tag, gi in aliases.items():
+        if gi not in selected:
+            continue
+        role = groups[gi]["role"]
+        if gi in subjects:
+            remap[tag] = f"<Subject {subjects[gi]}>"
+        elif role in ("outfit", "location", "style", "motion"):
+            remap[tag] = f"<{role.title()} {groups[gi]['role_id']}>"
+        else:
+            remap[tag] = " and ".join(new_labels[gi])
+    def resolve_tag(match):
+        canonical = canonical_tags[match.group().casefold()]
+        return remap.get(canonical, canonical)
+    resolved = re.sub(r"<[^<>]+>", resolve_tag, prompt)
+    report = []
+    for gi, group in enumerate(groups):
+        name = f"<{group['alias']}> ({group['name']})" if group.get('alias') else group['name']
+        report.append(f"{'Included' if gi in selected else 'Excluded'}: {name}")
+    if use_only_referenced:
+        report.append("Auto Outfit applies only to explicitly selected outfit groups; mention the outfit tag or alias to include it.")
+    return result, resolved, "\n".join(report) if use_only_referenced or aliases else ""
+
+
 def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False):
+    references, prompt, selection_report = select_references(references, prompt)
     ordered = list(reference_layout(references))
     if task not in ("h3_image", "h3_video"):
         raise ValueError("Unsupported receiving model family.")
@@ -282,7 +354,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False)
                     + "\n\noverall_soundscape:\n" + soundscape + "\n\nnon_diegetic_music:\n" + music)
     else:
         compiled = "subject_definitions:\n" + "\n".join(definitions) + "\n\ndescription:\n" + text
-    return compiled, blocks, items, "\n".join(report)
+    return compiled, blocks, items, (selection_report + "\n" if selection_report else "") + "\n".join(report)
 
 
 def attach_refs(conditioning, blocks, report, compiled):

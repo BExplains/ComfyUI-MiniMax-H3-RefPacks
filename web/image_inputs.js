@@ -16,7 +16,7 @@ function updateImages(node) {
     if (!node.inputs.some(input => input.name === `image_${i}`)) node.addInput(`image_${i}`, "IMAGE");
   }
   const first = node.inputs.find(input => input.name === "images");
-  if (first) first.label = "image"; // Keep the original API name for saved workflows.
+  if (first) first.label = "Image"; // Keep the original API name for saved workflows.
   const size = node.computeSize();
   node.setSize([Math.max(node.size[0], size[0]), size[1]]);
   node.setDirtyCanvas(true, true);

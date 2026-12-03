@@ -22,6 +22,7 @@ from .core import (
     reference_window,
     reference_layout,
     subject_numbers,
+    select_references,
 )
 from .duration import h3_duration_frames
 from .batching import enable_image_batches
@@ -288,16 +289,18 @@ class BExplainsH3RefPackConditioning:
                     "allow_raw_prompt": ("BOOLEAN", {"default": False,
                         "tooltip": "Allow structured H3 section prompts or JSON with H3 section keys to pass through exactly as entered. Skips prompt expansion, aliases, auto-outfit and prompt tag checks. Plain shot instructions still compile normally; reference tensors remain attached."}),
                     "generation_mode": (["Auto", "Image", "Video"], {"default": "Auto",
-                        "tooltip": "Auto: length 1-4 generates that many independent images; length 5+ generates video. Video mode requires an H3 video model and video-capable decoder; length is rounded up to 17n+5 at 24 fps, with 5 frames minimum (even when length is 1-4). Image mode forces still output: length 1-4 is the image batch count; larger lengths produce one image. The VAE no longer selects the mode."})}}
+                        "tooltip": "Auto: length 1-4 generates that many independent images; length 5+ generates video. Video mode requires an H3 video model and video-capable decoder; length is rounded up to 17n+5 at 24 fps, with 5 frames minimum (even when length is 1-4). Image mode forces still output: length 1-4 is the image batch count; larger lengths produce one image. The VAE no longer selects the mode."}),
+                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Include only groups named by aliases or numbered tags in the positive shot prompt. Mention outfit aliases explicitly. Raw structured prompts are not supported with filtering."})}}
     RETURN_TYPES = ("MODEL", "CONDITIONING", "CONDITIONING", "LATENT", "STRING")
     RETURN_NAMES = ("model", "positive", "negative", "latent", "reference_map_and_prompt")
     FUNCTION = "compile"
     CATEGORY = CATEGORY
     DESCRIPTION = "Assemble all references before fresh prompt encoding. Present cached images/video frames to H3's text encoder and attach the matching cached VAE latents. No VAE runs here."
 
-    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto"):
+    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False):
         started = time.perf_counter()
         task = model_target(model)
+        references, prompt, selection_report = select_references(references, prompt, use_only_referenced)
         fallback = ""
         if not isinstance(length, int) or length < 1:
             raise ValueError("Length must be a positive integer.")
@@ -336,6 +339,7 @@ class BExplainsH3RefPackConditioning:
                 import comfy.model_management
                 latent = {"samples": torch.zeros([batch_size,24,1,height//16,width//16],device=comfy.model_management.intermediate_device())}
         compiled, blocks, items, mapping = assemble(references,prompt,task,auto_outfit,allow_raw_prompt=allow_raw_prompt)
+        mapping = selection_report + "\n\n" + mapping
         tokenize_args = {"minimax_ref_items": items} if task == "h3_video" else {"images": [i["data"] for i in items], "picture_label": "Picture %d: "}
         if intent == "h3_video":
             mapping += "\nReference policy: " + ("Compress Motion — complete source clips" if compress_motion else "native leading window, capped at output length")
@@ -397,9 +401,9 @@ class BExplainsRefPackToH3(BExplainsH3RefPackConditioning):
     RETURN_NAMES = BExplainsH3RefPackConditioning.RETURN_NAMES + ("vae",)
     DESCRIPTION = "H3 receiver: Auto selects images for length 1-4 and video for length 5+. Image/Video explicitly overrides Auto. Image lengths 1-4 are independent batch items with T=1; greater lengths fall back to one image. The model still selects native conditioning format. Connect the VAE output to VAEDecode."
 
-    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, vae, log_performance=True, compress_motion=False, allow_raw_prompt=False, generation_mode="Auto"):
+    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, vae, log_performance=True, compress_motion=False, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False):
         result = super().compile(model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit,
-                                 log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode)
+                                 log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced)
         return result + (vae,)
 
 
@@ -413,7 +417,8 @@ class BExplainsInspectRefPacks:
                     "auto_outfit":("BOOLEAN",{"default":True}),
                     "allow_raw_prompt":("BOOLEAN",{"default":False, "tooltip":"Match Allow Raw Prompt on the H3 encoder to preview the exact structured prompt without expansion."}),
                     "vae":("VAE",{"tooltip":"Matching image/video VAE to reconstruct full visual latents; omit to return cached reference pixels."}),
-                    "audio_vae":("VAE",{"tooltip":"Matching H3 audio VAE for reconstructing stored audio."})}}
+                    "audio_vae":("VAE",{"tooltip":"Matching H3 audio VAE for reconstructing stored audio."}),
+                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Match the encoder: filter groups by the shot prompt. Filtered references and media are returned."})}}
     RETURN_TYPES = (SET_TYPE,"STRING","STRING","IMAGE","AUDIO")
     RETURN_NAMES = ("references","tag_mapping","compiled_prompt","Images","Audio")
     OUTPUT_IS_LIST = (False,False,False,True,True)
@@ -422,7 +427,12 @@ class BExplainsInspectRefPacks:
     OUTPUT_NODE = True
     DESCRIPTION = "Inspect every Picture/Video/Audio slot and its source pack before text encoding. Run only this node to avoid downstream encoding/sampling. Optional prompt preview uses the same compiler; match prompt format and auto_outfit to the conditioning node."
 
-    def inspect(self,references,prompt="",prompt_format="H3 Video",auto_outfit=True,allow_raw_prompt=False,audio_vae=None,vae=None):
+    def inspect(self,references,prompt="",prompt_format="H3 Video",auto_outfit=True,allow_raw_prompt=False,audio_vae=None,vae=None,use_only_referenced=False):
+        selection_report = ""
+        if use_only_referenced:
+            if not prompt.strip():
+                raise ValueError("Enter a shot prompt to filter references.")
+            references, prompt, selection_report = select_references(references, prompt, True)
         layout=list(reference_layout(references))
         lines=["REFERENCE TAG MAP — native presentation order", ""]
         for gi,ei,e,label in layout:
@@ -436,12 +446,14 @@ class BExplainsInspectRefPacks:
             alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style"}.get(g['role'])
             title=f"<{alias} {g['role_id']}>" if alias else f"{g['role']} {g['role_id']}"
             subject = f"<Subject {subjects[gi]}> -> " if g["role"] in ("character", "item") else ""
+            if g.get("alias"):
+                title = f"<{g['alias']}> -> " + title
             lines.append(f"{title} -> {subject}{', '.join(tags)}")
         lines += ["", "PACK COUNTS"]
         for g in references['groups']:
             counts={kind:sum(e['kind']==kind for e in g['entries']) for kind in ('image','video','audio')}
             lines.append(f"{g.get('source_file') or g['name']}: {counts['image']} picture(s), {counts['video']} video(s), {counts['audio']} audio clip(s)")
-        mapping='\n'.join(lines)
+        mapping=selection_report + '\n' + '\n'.join(lines)
         compiled=""
         preview_error=""
         if prompt.strip():

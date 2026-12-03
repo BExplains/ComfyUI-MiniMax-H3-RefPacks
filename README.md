@@ -55,7 +55,7 @@ comfy node install bexplains-h3-refpacks
 
 [Registry listing](https://registry.comfy.org/publishers/bexplains/nodes/bexplains-h3-refpacks). New releases must complete registry security processing before an active release is available.
 
-The H3 collection requires the shared **BExplains RefPacks** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
+The H3 collection requires the shared **BExplains RefPacks 1.3.0 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
 
 ### Install from source
 
@@ -385,6 +385,20 @@ Saving a pack avoids repeated **source VAE encoding**, but each shot still runs 
 By default, a reference video longer than the output is limited to its leading H3-aligned window. Shorter references are not stretched. **Compress Motion** presents the full source reference instead, including for shorter output; it is a conditioning policy, not deterministic retiming or guaranteed choreography compression. Audio references are not cropped by this video-prefix policy.
 
 For still output with the video architecture, complete input references remain available. The dedicated image architecture rejects video/audio reference entries.
+
+### Named references and per-shot selection
+
+On **Add RefPack**, set the optional **alias** to a unique name such as `Mai`, `B`, `The Coffeeshop` or `Charleston` (without angle brackets). Then write a positive shot instruction such as:
+
+`<Mai> and <B> are in <The Coffeeshop>. <Mai> follows <Charleston>.`
+
+Aliases are case-insensitive, allow spaces, and stay attached to groups throughout the reference chain and bundle merges. Duplicate aliases (including case-only differences) and names reserved for numbered tags are rejected. Existing numbered tags still work. Alias fields are saved with the workflow; bundle files deliberately omit aliases, so loading a saved bundle does not restore them.
+
+Enable **use_only_referenced** on the H3 encoder to send only groups named in the positive shot prompt to H3. New nodes default to on. Older saved workflows without this setting load with filtering off; explicit saved choices are preserved. Selection happens against the full input chain before physical Picture/Video/Audio slots are reassigned; subject IDs remain stable. All entries in each selected group are included. Excluded groups contribute no reference conditioning or vision-encoding work, although upstream loading/preparation nodes still execute. Negative prompts do not select groups or expand aliases.
+
+Mention outfit aliases explicitly when filtering: Auto Outfit can only use a selected outfit. Raw structured prompts cannot be filtered and continue bypassing alias expansion when filtering is off. An untagged plain prompt selects no groups when filtering is on; misspelled or unknown tags raise an error rather than silently excluding the intended reference.
+
+**Inspect Refpacks** has the same toggle. Its report lists included/excluded groups and final tags; when filtering is enabled, its references and media outputs contain only the selected groups. Leave filtering off for a full-cast overview. This feature is H3 prompt compilation; shared Flux/LTX receivers do not expand these aliases.
 
 ## Compatibility
 
