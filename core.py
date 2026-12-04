@@ -6,7 +6,7 @@ import re
 import torch
 
 TARGETS = ("h3", "h3_video", "h3_image")
-from bexplains_refpacks.core import FORMAT, VERSION, add_pack, empty_set, subject_numbers, validate_aliases
+from bexplains_refpacks.core import FORMAT, VERSION, H3_CONTROL_TAG_NAMES, add_pack, empty_set, subject_numbers, validate_aliases
 
 
 def model_target(model):
@@ -191,7 +191,8 @@ def select_references(references, prompt, use_only_referenced=False):
     outfits = [i for i, g in enumerate(groups) if g["role"] == "outfit"]
     if len(outfits) == 1:
         tags["<Picture N>"] = outfits[0]
-    tokens = re.findall(r"<[^<>]+>", prompt)
+    tokens = [token for token in re.findall(r"<[^<>]+>", prompt)
+              if token[1:-1].casefold() not in H3_CONTROL_TAG_NAMES]
     canonical_tags = {tag.casefold(): tag for tag in tags}
     for token in tokens:
         if token.casefold() not in canonical_tags:
@@ -221,6 +222,8 @@ def select_references(references, prompt, use_only_referenced=False):
         else:
             remap[tag] = " and ".join(new_labels[gi])
     def resolve_tag(match):
+        if match.group()[1:-1].casefold() in H3_CONTROL_TAG_NAMES:
+            return match.group()
         canonical = canonical_tags[match.group().casefold()]
         return remap.get(canonical, canonical)
     resolved = re.sub(r"<[^<>]+>", resolve_tag, prompt)

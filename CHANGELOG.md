@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-04
+
+- Preserve official `<d>`, `</d>`, `<scenetrans>` and `<cutoff>` control tags unchanged during prompt compilation; ignore them when selecting reference groups instead of treating them as missing aliases.
+- Reject their names as workflow aliases, including case variants. Requires shared BExplains RefPacks 1.3.1 or newer.
+
 ## 1.3.0 — 2026-12-03
 
 - Add workflow-only aliases to Add RefPack; preserve aliases across reference chains and merges, reject duplicates, and omit aliases from saved bundles.

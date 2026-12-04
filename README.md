@@ -1,12 +1,14 @@
 # MiniMax H3 RefPacks
 
+Video introductions and tutorials: [Bjørn Furuknap on YouTube](https://youtube.com/@furuknap).
+
 **Reusable image, video and audio references for MiniMax H3, with role-aware prompting and complete scene reuse.**
 
 Prepare your characters, objects, outfits, locations, motion clips and audio once. Assign their roles, describe the shot, and let the H3 receiver bind the cached references to native H3 conditioning.
 
 The collection builds on **[BExplains RefPacks](https://github.com/BExplains/ComfyUI-RefPacks)**, which supplies individual pack loading/saving, reference grouping and self-contained scene files. Install both packages alongside each other.
 
-**Version 1.0.1.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
+**Version 1.3.1.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
 
 ## Contents
 
@@ -55,7 +57,7 @@ comfy node install bexplains-h3-refpacks
 
 [Registry listing](https://registry.comfy.org/publishers/bexplains/nodes/bexplains-h3-refpacks). New releases must complete registry security processing before an active release is available.
 
-The H3 collection requires the shared **BExplains RefPacks 1.3.0 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
+The H3 collection requires the shared **BExplains RefPacks 1.3.1 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
 
 ### Install from source
 
@@ -391,6 +393,8 @@ For still output with the video architecture, complete input references remain a
 On **Add RefPack**, set the optional **alias** to a unique name such as `Mai`, `B`, `The Coffeeshop` or `Charleston` (without angle brackets). Then write a positive shot instruction such as:
 
 `<Mai> and <B> are in <The Coffeeshop>. <Mai> follows <Charleston>.`
+
+Official H3 controls `<d>`, `</d>`, `<scenetrans>` and `<cutoff>` pass through unchanged and do not select reference groups. Their names (`d`, `/d`, `scenetrans`, `cutoff`) are reserved as aliases, including case variants. References inside dialogue still resolve normally, for example `<d>Hello <Mai></d>`. Other unknown tags still raise an error.
 
 Aliases are case-insensitive, allow spaces, and stay attached to groups throughout the reference chain and bundle merges. Duplicate aliases (including case-only differences) and names reserved for numbered tags are rejected. Existing numbered tags still work. Alias fields are saved with the workflow; bundle files deliberately omit aliases, so loading a saved bundle does not restore them.
 
