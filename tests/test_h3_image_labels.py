@@ -57,6 +57,15 @@ class ImageLabelTests(unittest.TestCase):
         self.assertIn('<Picture 2> is a close-up of the profile of the nose of <Subject 1>.', definition)
         self.assertIn('<Picture 3> is a close-up of the mouth of <Subject 1>.', definition)
 
+    def test_one_view_with_close_ups_drops_the_these_pictures_sentence(self):
+        refs = labelled('Eve', 'portrait\nleft hand')
+        refs = labelled('Bag', 'front view\nclasp', role='item', refs=refs)
+        definitions = section(compile_(refs, '<Eve> carries <Bag>.'), 'subject_definitions').splitlines()
+        self.assertEqual(definitions[0], '<Subject 1> is one person whose identity, facial features, hairstyle and body proportions '
+                                         'are shown in <Picture 1> (portrait). <Picture 2> is a close-up of the left hand of <Subject 1>.')
+        self.assertEqual(definitions[1], '<Subject 2> is one object shown in <Picture 3> (front view). Preserve its shape, proportions, '
+                                         'colors, materials and distinctive details. <Picture 4> is a close-up of the clasp of <Subject 2>.')
+
     def test_a_pack_of_details_only(self):
         text = compile_(labelled('Eve', 'left foot\nright foot'))
         self.assertTrue(section(text, 'subject_definitions').startswith(
@@ -96,6 +105,8 @@ class ImageLabelTests(unittest.TestCase):
                                                           prompt_structure=GUIDE)
         self.assertIn('| character 1 | view: front view', out['result'][1])
         self.assertIn('| character 1 | detail: left hand', out['result'][1])
+        located = h.nodes.BExplainsInspectRefPacks().inspect(labelled('Stage', 'from the wings', role='location'))
+        self.assertIn('| location 1 | label: from the wings', located['result'][1])
         clip = h.RecordingClip()
         vae = types.SimpleNamespace(first_stage_model=MiniMaxH3VideoVAE())
         h.nodes.BExplainsRefPackToH3().compile(

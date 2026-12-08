@@ -474,6 +474,7 @@ class BExplainsInspectRefPacks:
             group=references['groups'][gi]
             origin=group.get('source_file') or '(temporary / unsaved)'
             kind,text=image_label(e)
+            kind=kind if group['role'] in ('subject','character','item') else 'label'
             lines.append(f"{label} -> {origin} | pack: {group['name']} | entry {ei+1} of {len(group['entries'])} | {group['role']} {group['role_id']}"
                          + (f" | {kind}: {text}" if text else ""))
         lines += ["", "ROLE MAPPINGS"]

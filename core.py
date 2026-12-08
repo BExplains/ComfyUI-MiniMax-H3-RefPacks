@@ -517,24 +517,26 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
             views, details = _views_and_details(g, ls)
             subject_details[sid] = [text for _, text in details]
             shown = " and ".join(views)
+            # with one view and close-ups, "these pictures" would point at a single picture
+            same = len(views) > 1 or not details
             if g["role"] == "character":
                 alias = f"<Character {g['role_id']}>"
                 typed_aliases[alias] = f"<Subject {sid}>"
                 report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
                 wearer_ids.add(sid)
                 character_ids.add(sid)
-                definitions.append((f"<Subject {sid}> is one person whose identity, facial features, hairstyle and body proportions are shown in {shown}. These pictures show the same person."
+                definitions.append((f"<Subject {sid}> is one person whose identity, facial features, hairstyle and body proportions are shown in {shown}." + (" These pictures show the same person." if same else "")
                                     if views else f"<Subject {sid}> is one person, shown in close-up details only.") + _close_ups(details, sid))
             elif g["role"] == "item":
                 alias = f"<Item {g['role_id']}>"
                 typed_aliases[alias] = f"<Subject {sid}>"
                 report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
                 item_ids.add(sid)
-                definitions.append((f"<Subject {sid}> is one object shown in {shown}. These pictures show the same item; preserve its shape, proportions, colors, materials and distinctive details."
+                definitions.append((f"<Subject {sid}> is one object shown in {shown}." + (" These pictures show the same item; preserve" if same else " Preserve") + " its shape, proportions, colors, materials and distinctive details."
                                     if views else f"<Subject {sid}> is one object, shown in close-up details only; preserve its shape, proportions, colors, materials and distinctive details.") + _close_ups(details, sid))
             else:
                 wearer_ids.add(sid)
-                definitions.append((f"<Subject {sid}> is one subject shown in {shown}. These pictures show the same subject; preserve its defining visual features."
+                definitions.append((f"<Subject {sid}> is one subject shown in {shown}." + (" These pictures show the same subject; preserve" if same else " Preserve") + " its defining visual features."
                                     if views else f"<Subject {sid}> is one subject, shown in close-up details only; preserve its defining visual features.") + _close_ups(details, sid))
         elif g["role"] == "outfit":
             alias = f"<Outfit {g['role_id']}>"
