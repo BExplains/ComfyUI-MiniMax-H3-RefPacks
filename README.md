@@ -1,4 +1,23 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="web/brand/refpacks-logo-white.svg">
+  <img src="web/brand/refpacks-logo-color.svg" alt="RefPacks" width="360">
+</picture>
+
 # MiniMax H3 RefPacks
+
+### Local RefPack viewer
+
+With the matching shared RefPacks viewer update, click the **RefPacks icon** in a node's top-right
+title corner or choose **Open RefPack Viewer…** from its context menu. Preparation
+nodes show their last executed pack; conditioning nodes show their input reference
+set before internal filtering or temporal trimming. The inspector node shows its
+returned set, including any prompt selection. Execute again after changing inputs.
+With a matching visual VAE connected to Inspect, **Play decoded video** in its
+Viewer plays the full reconstructed frame sequence. Without decoded frames,
+**Play cached frames** loops the sampled reference previews.
+The modal also accepts dropped `.safetensors` files, which stay in the browser.
+No external website or service is required. Audio VAE latents are inspectable but
+require ComfyUI's matching VAE for playback outside this viewer.
 
 Video introductions and tutorials: [Bjørn Furuknap on YouTube](https://youtube.com/@furuknap).
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Connect H3 preparation, inspection and conditioning nodes to the shared package's local RefPack viewer. Requires the companion shared RefPacks viewer update; existing node inputs and output ordering are preserved.
+
 ## 1.3.1 — 2026-12-04
 
 - Preserve official `<d>`, `</d>`, `<scenetrans>` and `<cutoff>` control tags unchanged during prompt compilation; ignore them when selecting reference groups instead of treating them as missing aliases.
