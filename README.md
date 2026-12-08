@@ -27,7 +27,7 @@ Prepare your characters, objects, outfits, locations, motion clips and audio onc
 
 The collection builds on **[BExplains RefPacks](https://github.com/BExplains/ComfyUI-RefPacks)**, which supplies individual pack loading/saving, reference grouping and self-contained scene files. Install both packages alongside each other.
 
-**Version 1.3.1.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
+**Version 1.4.0.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
 
 ## Contents
 
@@ -76,7 +76,7 @@ comfy node install bexplains-h3-refpacks
 
 [Registry listing](https://registry.comfy.org/publishers/bexplains/nodes/bexplains-h3-refpacks). New releases must complete registry security processing before an active release is available.
 
-The H3 collection requires the shared **BExplains RefPacks 1.3.1 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
+The H3 collection requires the shared **BExplains RefPacks 1.4.0 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
 
 ### Install from source
 

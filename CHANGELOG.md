@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — unreleased
 
-- Connect H3 preparation, inspection and conditioning nodes to the shared package's local RefPack viewer. Requires the companion shared RefPacks viewer update; existing node inputs and output ordering are preserved.
+- Connect H3 preparation, inspection and conditioning nodes to RefPack Viewer, including ad-hoc preparation and inspection of unsaved encoder outputs.
+- Expose an Inspect node's existing visual-VAE reconstructions for full video playback in the Viewer without another decode or generation run.
+- Add official RefPacks branding to the README and Registry icon metadata. Preserve existing node inputs, outputs and version-1 containers.
+- Requires shared BExplains RefPacks 1.4.0 or newer. Update the shared package before this companion.
 
 ## 1.3.1 — 2026-12-04
 
