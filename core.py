@@ -251,6 +251,19 @@ DEFAULT_SOUNDSCAPE = ("Natural ambient sound of the setting and the physical sou
 DEFAULT_SOUNDSCAPE_WITH_DIALOGUE = ("Natural ambient sound of the setting and the physical sounds of the action, "
                                     "such as footsteps, fabric movement and breathing.")
 DIALOGUE = re.compile(r"<d>.*?(?:</d>|$)", re.S)
+
+
+def without_dialogue(text):
+    """The prompt as a summary fallback: <d> dialogue stays in detailed_description only.
+
+    Each line is cut out ("says, <d>[English] Hi.</d> She smiles." -> "says. She smiles."),
+    so the model is not asked to speak it twice."""
+    if not DIALOGUE.search(text):
+        return text
+    text = re.sub(r"[,:]?\s*<d>.*?(?:</d>|$)", ".", text, flags=re.S)
+    text = re.sub(r"\.\s*([,;])", r"\1", text)  # "shouts, <d>...</d>, then" -> "shouts, then"
+    text = re.sub(r"\.(?:\s*[.:!?])+", ".", text)
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
 _SECTION_SEP = "\n\u241e{}\u241e\n"
 _SECTIONS = ("summary", "soundscape", "music")
 
@@ -373,7 +386,7 @@ def _guide_video(definitions, text, summary, soundscape, music, continuation, re
     if summary and re.match(r"\s*\[(?!Shot \d)[^\]]+\]", summary):
         head = summary.strip()  # the user chose the task types
     else:
-        head = (f"[{' + '.join(tags)}] " if tags else "") + (summary or text)
+        head = (f"[{' + '.join(tags)}] " if tags else "") + (summary or without_dialogue(text))
     detailed = (CONTINUATION_TEXT[continuation] + "\n\n" if continuation != "none" else "") + text
     return ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + head
             + "\n\nretention_analysis:\n" + ("\n".join(lines) or "Preserve the explicitly referenced visual content.")
@@ -548,7 +561,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
             compiled = _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects,
                                     guide_ids, item_ids, character_ids, wearer_ids, retention, transfers, labels, counters)
         else:
-            compiled = ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + (summary or text)
+            compiled = ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + (summary or without_dialogue(text))
                         + "\n\nretention_analysis:\n" + (subject_retention or "Preserve the explicitly referenced visual content.")
                         + "\n\ndetailed_description:\n" + text
                         + "\n\noverall_soundscape:\n" + soundscape + "\n\nnon_diegetic_music:\n" + music)

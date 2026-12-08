@@ -104,6 +104,19 @@ class GuideStructureTests(unittest.TestCase):
         text = guide('[Shot 1] <Eve> dances.')
         self.assertTrue(section(text, 'summary').startswith('[reference generation] [Shot 1]'))
 
+    def test_empty_summary_leaves_the_dialogue_to_the_description(self):
+        prompt = ('<Eve> (S1) turns to <Adam> and says, <d>[English] Shall we dance?</d> '
+                  '<Adam> (S2) answers: <d>[English] Always.</d>, then leads her onto <Stage>.')
+        for structure in (GUIDE, 'legacy'):
+            compiled = h.core.assemble(tango_refs(), prompt, 'h3_video', prompt_structure=structure)[0]
+            summary = section(compiled, 'summary')
+            self.assertNotIn('<d>', summary)
+            self.assertNotIn('Shall we dance', summary)
+            self.assertIn('<Subject 1> (S1) turns to <Subject 2> and says. <Subject 2> (S2) answers, then leads her', summary)
+            self.assertIn('<d>[English] Shall we dance?</d>', section(compiled, 'detailed_description'))
+        # a summary written by the user is kept as written
+        self.assertIn('They talk.', section(guide(prompt, summary='They talk.'), 'summary'))
+
     def test_a_tag_written_by_the_user_replaces_the_automatic_one(self):
         text = guide(summary='[keyframe completion + reference generation] <Eve> ends on the final pose.',
                      continuation='extend')
