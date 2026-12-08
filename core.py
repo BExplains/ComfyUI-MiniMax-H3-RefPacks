@@ -410,7 +410,7 @@ def keyframe_position(entry, group_name):
     match = KEYFRAME_LABEL.match((entry.get("label") or "").strip())
     if not match:
         raise ValueError(f"Keyframe pack {group_name}: label each image with its position, e.g. 'first', 'last of shot 2' "
-                         "or 'keyframe of shot 1: she reaches the door' (Label RefPack Images).")
+                         "or 'keyframe of shot 1: she reaches the door' (Label RefPack).")
     return match.group(1).lower(), int(match.group(2) or 1), (match.group(3) or "").strip()
 
 
