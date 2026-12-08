@@ -1,4 +1,4 @@
-"""Per-image labels: views stay in the subject's picture list, close-up details get their own sentence."""
+"""Per-image labels: views and close-up details are cited inside the subject's definition, never as standalone pictures."""
 from pathlib import Path
 import sys
 import types
@@ -36,16 +36,16 @@ class ImageLabelTests(unittest.TestCase):
         text = compile_(labelled('Eve', EVE))
         self.assertEqual(section(text, 'subject_definitions'),
                          '<Subject 1> is one person whose identity, facial features, hairstyle and body proportions are shown in '
-                         '<Picture 1> (front view) and <Picture 2> (back view). These pictures show the same person. '
-                         '<Picture 3> is a close-up of the face of <Subject 1>. <Picture 4> is a close-up of the left hand of '
-                         '<Subject 1>. <Picture 5> is a close-up of the earrings of <Subject 1>.')
+                         '<Picture 1> (front view) and <Picture 2> (back view), with close-ups of the face in <Picture 3>, '
+                         'the left hand in <Picture 4> and the earrings in <Picture 5>. These pictures show the same person.')
+        self.assertNotRegex(section(text, 'subject_definitions'), r'(^|\. )<Picture \d+> is')
         self.assertEqual(section(text, 'retention_analysis'),
                          '<Subject 1> (appears in [Shot 1]): fully_preserved - identity, face, hair and body proportions, '
                          'including the close-up details: face, left hand and earrings.')
 
     def test_legacy_retention_names_the_details_too(self):
         text = compile_(labelled('Eve', EVE), structure='legacy')
-        self.assertIn('<Picture 4> is a close-up of the left hand of <Subject 1>.', text)
+        self.assertIn('with close-ups of the face in <Picture 3>, the left hand in <Picture 4> and the earrings in <Picture 5>.', text)
         self.assertEqual(section(text, 'retention_analysis'),
                          '<Subject 1>: preserve identity, face, hair and body proportions, including the close-up details: '
                          'face, left hand and earrings; apply an explicitly referenced outfit where requested.')
@@ -53,23 +53,25 @@ class ImageLabelTests(unittest.TestCase):
     def test_prefixes_decide_and_leading_articles_are_dropped(self):
         text = compile_(labelled('Eve', 'view: hands raised\ndetail: profile of the nose\nher mouth\n3/4 front'))
         definition = section(text, 'subject_definitions')
-        self.assertIn('shown in <Picture 1> (hands raised) and <Picture 4> (3/4 front).', definition)
-        self.assertIn('<Picture 2> is a close-up of the profile of the nose of <Subject 1>.', definition)
-        self.assertIn('<Picture 3> is a close-up of the mouth of <Subject 1>.', definition)
+        self.assertIn('shown in <Picture 1> (hands raised) and <Picture 4> (3/4 front), with close-ups of the profile of '
+                      'the nose in <Picture 2> and the mouth in <Picture 3>.', definition)
 
-    def test_one_view_with_close_ups_drops_the_these_pictures_sentence(self):
+    def test_one_view_and_one_close_up(self):
         refs = labelled('Eve', 'portrait\nleft hand')
         refs = labelled('Bag', 'front view\nclasp', role='item', refs=refs)
         definitions = section(compile_(refs, '<Eve> carries <Bag>.'), 'subject_definitions').splitlines()
         self.assertEqual(definitions[0], '<Subject 1> is one person whose identity, facial features, hairstyle and body proportions '
-                                         'are shown in <Picture 1> (portrait). <Picture 2> is a close-up of the left hand of <Subject 1>.')
-        self.assertEqual(definitions[1], '<Subject 2> is one object shown in <Picture 3> (front view). Preserve its shape, proportions, '
-                                         'colors, materials and distinctive details. <Picture 4> is a close-up of the clasp of <Subject 2>.')
+                                         'are shown in <Picture 1> (portrait), with a close-up of the left hand in <Picture 2>. '
+                                         'These pictures show the same person.')
+        self.assertEqual(definitions[1], '<Subject 2> is one object shown in <Picture 3> (front view), with a close-up of the clasp in '
+                                         '<Picture 4>. These pictures show the same item; preserve its shape, proportions, colors, '
+                                         'materials and distinctive details.')
 
     def test_a_pack_of_details_only(self):
         text = compile_(labelled('Eve', 'left foot\nright foot'))
-        self.assertTrue(section(text, 'subject_definitions').startswith(
-            '<Subject 1> is one person, shown in close-up details only. <Picture 1> is a close-up of the left foot'))
+        self.assertEqual(section(text, 'subject_definitions'),
+            '<Subject 1> is one person whose identity, facial features, hairstyle and body proportions are shown in '
+            'close-ups of the left foot in <Picture 1> and the right foot in <Picture 2>. These pictures show the same person.')
 
     def test_items_and_generic_subjects(self):
         refs = labelled('Eve', 'portrait')
@@ -77,9 +79,8 @@ class ImageLabelTests(unittest.TestCase):
         refs = labelled('Dog', 'muzzle', role='subject', refs=refs)
         text = compile_(refs, '<Eve> carries <Bag> and walks <Dog>.')
         definitions = section(text, 'subject_definitions')
-        self.assertIn('<Picture 3> is a close-up of the clasp of <Subject 2>.', definitions)
-        self.assertIn('<Subject 3> is one subject, shown in close-up details only; preserve its defining visual features. '
-                      '<Picture 4> is a close-up of the muzzle of <Subject 3>.', definitions)
+        self.assertIn('shown in <Picture 2> (front view), with a close-up of the clasp in <Picture 3>.', definitions)
+        self.assertIn('<Subject 3> is one subject shown in a close-up of the muzzle in <Picture 4>.', definitions)
         lines = section(text, 'retention_analysis')
         self.assertIn('materials and distinctive details, including the close-up details: clasp.', lines)
         self.assertIn('defining visual features, including the close-up details: muzzle.', lines)
@@ -113,7 +114,7 @@ class ImageLabelTests(unittest.TestCase):
             h.FakeModel(), clip, refs, '<Eve> waves.', '', 64, 64, 124, False, vae,
             log_performance=False, generation_mode='Video', prompt_structure=GUIDE)
         self.assertEqual(clip.calls[0][0], out['result'][2])
-        self.assertIn('<Picture 5> is a close-up of the earrings of <Subject 1>.', clip.calls[0][0])
+        self.assertIn('the earrings in <Picture 5>. These pictures show the same person.', clip.calls[0][0])
 
 
 if __name__ == '__main__':

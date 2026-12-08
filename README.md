@@ -336,7 +336,7 @@ Using the video model for a still image retains its video-architecture prompt fo
 Label a pack's images with **BExplains Label RefPack Images** (shared collection), one label per line. On a character, item or subject:
 
 - A **view** label (containing `view`, `profile`, `angle`, `full body`, `portrait` or `headshot`) stays in the main list: `shown in <Picture 1> (front view) and <Picture 2> (back view)`.
-- Any other label is a **close-up detail**: `<Picture 4> is a close-up of the left hand of <Subject 1>.` Details are also named in the subject's retention line: `fully_preserved - identity, face, hair and body proportions, including the close-up details: face, left hand and earrings.`
+- Any other label is a **close-up detail**, cited in the same sentence: `shown in <Picture 1> (front view) and <Picture 2> (back view), with close-ups of the face in <Picture 3> and the left hand in <Picture 4>.` As MiniMax's guide asks, pictures that only define a subject are cited inside its definition; standalone `<Picture N>` entries are for keyframes and composition anchors. Details are also named in the subject's retention line: `fully_preserved - identity, face, hair and body proportions, including the close-up details: face, left hand and earrings.`
 - Start a label with `view:` or `detail:` to override the guess. A leading `the`, `a`, `his`, `her`, `their` or `its` is dropped from detail labels.
 
 Labels on other roles (location, outfit, style, pose, motion, reference) appear in brackets after their picture in the definitions. Aliases in the shot text still expand without labels, and unlabelled packs compile exactly as before.
