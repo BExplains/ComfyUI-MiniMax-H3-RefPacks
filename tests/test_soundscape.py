@@ -37,7 +37,8 @@ class SoundscapeTests(unittest.TestCase):
         self.assertEqual(section(text, 'overall_soundscape'), h.core.DEFAULT_SOUNDSCAPE)
         self.assertIn('breathing', h.core.DEFAULT_SOUNDSCAPE)
         self.assertIn('No speech.', h.core.DEFAULT_SOUNDSCAPE)
-        self.assertEqual(section(text, 'non_diegetic_music'), 'No music is requested.')
+        self.assertEqual(section(text, 'non_diegetic_music'), 'N/A')
+        self.assertNotIn('music', section(text, 'non_diegetic_music').lower())
 
     def test_default_soundscape_drops_no_speech_when_the_prompt_has_dialogue(self):
         text, _ = self.encode('<Eve> (S1) turns and says, <d>[English] Shall we dance?</d> She smiles.')
@@ -59,7 +60,7 @@ class SoundscapeTests(unittest.TestCase):
     def test_whitespace_only_sections_keep_the_defaults(self):
         text, _ = self.encode('<Eve> dances in <Stage>.', soundscape='  \n', music='\t')
         self.assertEqual(section(text, 'overall_soundscape'), h.core.DEFAULT_SOUNDSCAPE)
-        self.assertEqual(section(text, 'non_diegetic_music'), 'No music is requested.')
+        self.assertEqual(section(text, 'non_diegetic_music'), 'N/A')
 
     def test_unknown_tag_in_soundscape_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'missing <Adam>'):

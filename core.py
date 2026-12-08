@@ -241,6 +241,9 @@ def select_references(references, prompt, use_only_referenced=False):
 # for breathing, footsteps or music. Default to the non-verbal sounds of the action and accept optional
 # soundscape/music text. They ride along with the prompt through select_references (joined by
 # sentinels) so workflow aliases resolve and "use only referenced" sees their tags too.
+# An empty music section is "N/A", as in MiniMax's own examples: even "No music is requested." names
+# music, and some generations then add a score.
+DEFAULT_MUSIC = "N/A"
 DEFAULT_SOUNDSCAPE = ("Natural ambient sound of the setting and the physical sounds of the action, such as "
                       "footsteps, fabric movement and breathing. No speech.")
 # With <d> dialogue in the prompt, "No speech." would contradict it; the guide keeps dialogue in
@@ -380,7 +383,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
             raise ValueError(f"Prompt refers to missing <{kind} {number}>. Check the reference map.")
     if task == "h3_video":
         soundscape = soundscape or ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else DEFAULT_SOUNDSCAPE_WITH_DIALOGUE if DIALOGUE.search(text) else DEFAULT_SOUNDSCAPE)
-        music = music or ("Use referenced music only as requested in the shot instruction." if counters['audio'] else "No music is requested.")
+        music = music or ("Use referenced music only as requested in the shot instruction." if counters['audio'] else DEFAULT_MUSIC)
         subject_retention = "\n".join(
             f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details."
             if i in item_ids else

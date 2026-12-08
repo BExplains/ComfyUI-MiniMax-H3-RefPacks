@@ -296,7 +296,7 @@ class BExplainsH3RefPackConditioning:
                     "soundscape": ("STRING", {"multiline": True, "default": "",
                         "tooltip": "Video only: the overall_soundscape section (ambience, action sounds, breathing and other non-verbal sounds). Aliases are resolved like in the prompt. Empty: natural ambient and action sounds incl. breathing, no speech. Ignored for raw prompts."}),
                     "music": ("STRING", {"multiline": True, "default": "",
-                        "tooltip": "Video only: the non_diegetic_music section (score the characters cannot hear). Empty: no music. Ignored for raw prompts."})}}
+                        "tooltip": "Video only: the non_diegetic_music section (score the characters cannot hear). Empty: N/A (no music). Ignored for raw prompts."})}}
     RETURN_TYPES = ("MODEL", "CONDITIONING", "CONDITIONING", "LATENT", "STRING")
     RETURN_NAMES = ("model", "positive", "negative", "latent", "reference_map_and_prompt")
     FUNCTION = "compile"
