@@ -14,6 +14,13 @@ from .core import (
     VERSION,
     add_pack,
     assemble,
+    join_sections,
+    image_label,
+    GUIDE_FORMAT,
+    LEGACY_FORMAT,
+    PROMPT_STRUCTURES,
+    CONTINUATIONS,
+    guide_subject_numbers,
     attach_refs,
     model_target,
     validate_latent,
@@ -271,6 +278,23 @@ class BExplainsH3Duration:
         return (h3_duration_frames(seconds),)
 
 
+# LOCAL PATCH (2026-12-04): MiniMax guide prompt structure (summary + task tag, retention markers,
+# continuation). See core.GUIDE_FORMAT.
+GUIDE_INPUTS = {
+    "summary": ("STRING", {"multiline": True, "default": "",
+        "tooltip": "Video only: a short overview for the summary section, e.g. '<Eve> and <Adam> dance a tango in <Stage>.' "
+                   "Aliases resolve. The task tag ([reference generation], [video continuation + ...]) is added for you; "
+                   "start with your own [tag] to replace it. Empty: the shot prompt is used."}),
+    "prompt_structure": (list(PROMPT_STRUCTURES), {"default": GUIDE_FORMAT,
+        "tooltip": "MiniMax guide: summary with task tag, retention_analysis with fixed markers, locations/outfits/styles/poses/motion as <Subject N>. "
+                   "legacy: the RefPacks 1.3.0 layout. Use it to A/B the two."}),
+    "continuation": (list(CONTINUATIONS), {"default": "none",
+        "tooltip": "Video only: whether this clip continues fixed footage from another clip (motion context, pinned latents, ...). "
+                   "extend = its opening frames are fixed, prepend = its closing frames, bridge = both. "
+                   "Adds the video continuation task tag and an opening sentence to detailed_description (MiniMax guide structure only)."}),
+}
+
+
 class BExplainsH3RefPackConditioning:
     @classmethod
     def INPUT_TYPES(cls):
@@ -290,17 +314,23 @@ class BExplainsH3RefPackConditioning:
                         "tooltip": "Allow structured H3 section prompts or JSON with H3 section keys to pass through exactly as entered. Skips prompt expansion, aliases, auto-outfit and prompt tag checks. Plain shot instructions still compile normally; reference tensors remain attached."}),
                     "generation_mode": (["Auto", "Image", "Video"], {"default": "Auto",
                         "tooltip": "Auto: length 1-4 generates that many independent images; length 5+ generates video. Video mode requires an H3 video model and video-capable decoder; length is rounded up to 17n+5 at 24 fps, with 5 frames minimum (even when length is 1-4). Image mode forces still output: length 1-4 is the image batch count; larger lengths produce one image. The VAE no longer selects the mode."}),
-                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Include only groups named by aliases or numbered tags in the positive shot prompt. Mention outfit aliases explicitly. Raw structured prompts are not supported with filtering."})}}
+                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Include only groups named by aliases or numbered tags in the positive shot prompt. Mention outfit aliases explicitly. Raw structured prompts are not supported with filtering."}),
+                    # LOCAL PATCH (2026-12-04): soundscape/music sections for compiled video prompts
+                    "soundscape": ("STRING", {"multiline": True, "default": "",
+                        "tooltip": "Video only: the overall_soundscape section (ambience, action sounds, breathing and other non-verbal sounds). Aliases are resolved like in the prompt. Empty: natural ambient and action sounds incl. breathing, no speech. Ignored for raw prompts."}),
+                    "music": ("STRING", {"multiline": True, "default": "",
+                        "tooltip": "Video only: the non_diegetic_music section (score the characters cannot hear). Empty: N/A (no music). Ignored for raw prompts."}),
+                    **GUIDE_INPUTS}}
     RETURN_TYPES = ("MODEL", "CONDITIONING", "CONDITIONING", "LATENT", "STRING")
     RETURN_NAMES = ("model", "positive", "negative", "latent", "reference_map_and_prompt")
     FUNCTION = "compile"
     CATEGORY = CATEGORY
     DESCRIPTION = "Assemble all references before fresh prompt encoding. Present cached images/video frames to H3's text encoder and attach the matching cached VAE latents. No VAE runs here."
 
-    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False):
+    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, log_performance=True, compress_motion=False, vae=None, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False, soundscape="", music="", summary="", prompt_structure=LEGACY_FORMAT, continuation="none"):
         started = time.perf_counter()
         task = model_target(model)
-        references, prompt, selection_report = select_references(references, prompt, use_only_referenced)
+        references, prompt, selection_report = select_references(references, join_sections(prompt, soundscape, music, summary), use_only_referenced)
         fallback = ""
         if not isinstance(length, int) or length < 1:
             raise ValueError("Length must be a positive integer.")
@@ -338,7 +368,7 @@ class BExplainsH3RefPackConditioning:
             else:
                 import comfy.model_management
                 latent = {"samples": torch.zeros([batch_size,24,1,height//16,width//16],device=comfy.model_management.intermediate_device())}
-        compiled, blocks, items, mapping = assemble(references,prompt,task,auto_outfit,allow_raw_prompt=allow_raw_prompt)
+        compiled, blocks, items, mapping = assemble(references,prompt,task,auto_outfit,allow_raw_prompt=allow_raw_prompt,prompt_structure=prompt_structure,continuation=continuation)
         mapping = selection_report + "\n\n" + mapping
         tokenize_args = {"minimax_ref_items": items} if task == "h3_video" else {"images": [i["data"] for i in items], "picture_label": "Picture %d: "}
         if intent == "h3_video":
@@ -401,9 +431,9 @@ class BExplainsRefPackToH3(BExplainsH3RefPackConditioning):
     RETURN_NAMES = BExplainsH3RefPackConditioning.RETURN_NAMES + ("vae",)
     DESCRIPTION = "H3 receiver: Auto selects images for length 1-4 and video for length 5+. Image/Video explicitly overrides Auto. Image lengths 1-4 are independent batch items with T=1; greater lengths fall back to one image. The model still selects native conditioning format. Connect the VAE output to VAEDecode."
 
-    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, vae, log_performance=True, compress_motion=False, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False):
+    def compile(self, model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit, vae, log_performance=True, compress_motion=False, allow_raw_prompt=False, generation_mode="Auto", use_only_referenced=False, soundscape="", music="", summary="", prompt_structure=LEGACY_FORMAT, continuation="none"):
         result = super().compile(model, clip, references, prompt, negative_prompt, width, height, length, auto_outfit,
-                                 log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced)
+                                 log_performance=log_performance, compress_motion=compress_motion, vae=vae, allow_raw_prompt=allow_raw_prompt, generation_mode=generation_mode, use_only_referenced=use_only_referenced, soundscape=soundscape, music=music, summary=summary, prompt_structure=prompt_structure, continuation=continuation)
         return result + (vae,)
 
 
@@ -418,7 +448,10 @@ class BExplainsInspectRefPacks:
                     "allow_raw_prompt":("BOOLEAN",{"default":False, "tooltip":"Match Allow Raw Prompt on the H3 encoder to preview the exact structured prompt without expansion."}),
                     "vae":("VAE",{"tooltip":"Matching image/video VAE to reconstruct full visual latents; omit to return cached reference pixels."}),
                     "audio_vae":("VAE",{"tooltip":"Matching H3 audio VAE for reconstructing stored audio."}),
-                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Match the encoder: filter groups by the shot prompt. Filtered references and media are returned."})}}
+                    "use_only_referenced": ("BOOLEAN", {"default": True, "tooltip": "Match the encoder: filter groups by the shot prompt. Filtered references and media are returned."}),
+                    "soundscape":("STRING",{"default":"", "multiline":True, "tooltip":"Match the encoder's soundscape to preview it."}),
+                    "music":("STRING",{"default":"", "multiline":True, "tooltip":"Match the encoder's music to preview it."}),
+                    **GUIDE_INPUTS}}
     RETURN_TYPES = (SET_TYPE,"STRING","STRING","IMAGE","AUDIO")
     RETURN_NAMES = ("references","tag_mapping","compiled_prompt","Images","Audio")
     OUTPUT_IS_LIST = (False,False,False,True,True)
@@ -427,7 +460,9 @@ class BExplainsInspectRefPacks:
     OUTPUT_NODE = True
     DESCRIPTION = "Inspect every Picture/Video/Audio slot and its source pack before text encoding. Run only this node to avoid downstream encoding/sampling. Optional prompt preview uses the same compiler; match prompt format and auto_outfit to the conditioning node."
 
-    def inspect(self,references,prompt="",prompt_format="H3 Video",auto_outfit=True,allow_raw_prompt=False,audio_vae=None,vae=None,use_only_referenced=False):
+    def inspect(self,references,prompt="",prompt_format="H3 Video",auto_outfit=True,allow_raw_prompt=False,audio_vae=None,vae=None,use_only_referenced=False,soundscape="",music="",summary="",prompt_structure=LEGACY_FORMAT,continuation="none"):
+        has_prompt = bool(prompt.strip())
+        prompt = join_sections(prompt, soundscape, music, summary) if has_prompt else prompt
         selection_report = ""
         if use_only_referenced:
             if not prompt.strip():
@@ -438,14 +473,17 @@ class BExplainsInspectRefPacks:
         for gi,ei,e,label in layout:
             group=references['groups'][gi]
             origin=group.get('source_file') or '(temporary / unsaved)'
-            lines.append(f"{label} -> {origin} | pack: {group['name']} | entry {ei+1} of {len(group['entries'])} | {group['role']} {group['role_id']}")
+            kind,text=image_label(e)
+            kind=kind if group['role'] in ('subject','character','item') else 'label'
+            lines.append(f"{label} -> {origin} | pack: {group['name']} | entry {ei+1} of {len(group['entries'])} | {group['role']} {group['role_id']}"
+                         + (f" | {kind}: {text}" if text else ""))
         lines += ["", "ROLE MAPPINGS"]
-        subjects = subject_numbers(references)
+        subjects = guide_subject_numbers(references) if prompt_structure == GUIDE_FORMAT else subject_numbers(references)
         for gi,g in enumerate(references['groups']):
             tags=[label for index,_,_,label in layout if index == gi]
-            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style"}.get(g['role'])
+            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style","pose":"Pose","keyframe":"Keyframe"}.get(g['role'])
             title=f"<{alias} {g['role_id']}>" if alias else f"{g['role']} {g['role_id']}"
-            subject = f"<Subject {subjects[gi]}> -> " if g["role"] in ("character", "item") else ""
+            subject = f"<Subject {subjects[gi]}> -> " if g["role"] != "subject" and gi in subjects else ""
             if g.get("alias"):
                 title = f"<{g['alias']}> -> " + title
             lines.append(f"{title} -> {subject}{', '.join(tags)}")
@@ -458,7 +496,7 @@ class BExplainsInspectRefPacks:
         preview_error=""
         if prompt.strip():
             try:
-                compiled=assemble(references,prompt,_target(prompt_format),auto_outfit,allow_raw_prompt=allow_raw_prompt)[0]
+                compiled=assemble(references,prompt,_target(prompt_format),auto_outfit,allow_raw_prompt=allow_raw_prompt,prompt_structure=prompt_structure,continuation=continuation)[0]
             except ValueError as error:
                 preview_error=f"\n\nPROMPT PREVIEW ERROR: {error}\nThe tag map above remains available; correct the prompt and inspect again."
         display=mapping + (preview_error or (f"\n\nCOMPILED PROMPT PREVIEW ({prompt_format})\n{compiled}" if compiled else "\n\nAdd an optional prompt to preview its compiled form. No text encoder has run."))
