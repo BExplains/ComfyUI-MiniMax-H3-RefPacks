@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 — unreleased
+## 1.4.0 — 2026-12-10
 
 - Connect H3 preparation, inspection and conditioning nodes to RefPack Viewer, including ad-hoc preparation and inspection of unsaved encoder outputs.
 - Expose an Inspect node's existing visual-VAE reconstructions for full video playback in the Viewer without another decode or generation run.
