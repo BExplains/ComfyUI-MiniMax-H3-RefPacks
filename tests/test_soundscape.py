@@ -39,6 +39,13 @@ class SoundscapeTests(unittest.TestCase):
         self.assertIn('No speech.', h.core.DEFAULT_SOUNDSCAPE)
         self.assertEqual(section(text, 'non_diegetic_music'), 'No music is requested.')
 
+    def test_default_soundscape_drops_no_speech_when_the_prompt_has_dialogue(self):
+        text, _ = self.encode('<Eve> (S1) turns and says, <d>[English] Shall we dance?</d> She smiles.')
+        self.assertEqual(section(text, 'overall_soundscape'), h.core.DEFAULT_SOUNDSCAPE_WITH_DIALOGUE)
+        self.assertNotIn('speech', section(text, 'overall_soundscape'))
+        self.assertNotIn('Shall we dance', section(text, 'overall_soundscape'))
+        self.assertIn('<d>[English] Shall we dance?</d>', section(text, 'detailed_description'))
+
     def test_custom_sections_resolve_aliases_case_insensitively(self):
         text, _ = self.encode('<Eve> dances in <Stage>.',
                               soundscape='Soles scuff the floor; <eve> breathes harder. No speech.',

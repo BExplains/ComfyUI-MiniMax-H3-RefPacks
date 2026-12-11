@@ -243,6 +243,11 @@ def select_references(references, prompt, use_only_referenced=False):
 # sentinels) so workflow aliases resolve and "use only referenced" sees their tags too.
 DEFAULT_SOUNDSCAPE = ("Natural ambient sound of the setting and the physical sounds of the action, such as "
                       "footsteps, fabric movement and breathing. No speech.")
+# With <d> dialogue in the prompt, "No speech." would contradict it; the guide keeps dialogue in
+# detailed_description only, so the soundscape then just leaves speech out.
+DEFAULT_SOUNDSCAPE_WITH_DIALOGUE = ("Natural ambient sound of the setting and the physical sounds of the action, "
+                                    "such as footsteps, fabric movement and breathing.")
+DIALOGUE = re.compile(r"<d>.*?(?:</d>|$)", re.S)
 _SOUND_SEP = "\n\u241eSOUNDSCAPE\u241e\n"
 _MUSIC_SEP = "\n\u241eMUSIC\u241e\n"
 
@@ -374,7 +379,7 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False,
         if (kind == "Subject" and int(number) not in subject_ids) or (kind != "Subject" and f"<{kind} {number}>" not in all_labels):
             raise ValueError(f"Prompt refers to missing <{kind} {number}>. Check the reference map.")
     if task == "h3_video":
-        soundscape = soundscape or ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else DEFAULT_SOUNDSCAPE)
+        soundscape = soundscape or ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else DEFAULT_SOUNDSCAPE_WITH_DIALOGUE if DIALOGUE.search(text) else DEFAULT_SOUNDSCAPE)
         music = music or ("Use referenced music only as requested in the shot instruction." if counters['audio'] else "No music is requested.")
         subject_retention = "\n".join(
             f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details."
