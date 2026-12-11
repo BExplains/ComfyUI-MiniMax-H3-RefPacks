@@ -277,7 +277,7 @@ Character and Item alias counters are independent, while their native Subject ID
 
 ### Roles and aliases
 
-| Add RefPack role | Instruction tag | Native interpretation |
+| Add RefPack role | Instruction tag | Native interpretation (legacy structure; MiniMax guide makes outfit, location, style, pose and motion `<Subject m>` too) |
 | --- | --- | --- |
 | `character` | `<Character n>` | A `<Subject m>` with person identity/appearance guidance |
 | `item` | `<Item n>` | A `<Subject m>` with object shape, material, color and detail guidance |
@@ -285,6 +285,7 @@ Character and Item alias counters are independent, while their native Subject ID
 | `outfit` | `<Outfit n>` | The outfit group's actual Picture slots |
 | `location` | `<Location n>` | The location group's actual Picture slots |
 | `style` | `<Style n>` | The style group's actual Picture slots |
+| `pose` | `<Pose n>` | The pose group's actual Picture slots; a body pose to transfer, not extra people |
 | `motion` | `<Motion n>` | The motion group's actual Video slots |
 | `video` | `<Video n>` | Native video slot; numbered across all video entries |
 | `audio` | `<Audio n>` | Native audio slot |
@@ -316,6 +317,35 @@ Plain instructions are expanded into the format selected by the diffusion model 
 | H3 video architecture | `subject_definitions`, `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music` |
 
 Using the video model for a still image retains its video-architecture prompt format. Output intent and conditioning format are separate decisions.
+
+### Prompt structure: MiniMax guide or legacy
+
+*RefPack to H3* and *Inspect Refpacks* have a **prompt_structure** choice. **MiniMax guide** (the node default) follows MiniMax's reference-mode prompt guide ([`docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)):
+
+- Every reused visual is a `<Subject N>`: characters, items and subjects keep their IDs; outfits, locations, styles, poses and motion follow in presentation order. `<Location 1>`, `<Outfit 1>`, `<Pose 1>` and so on resolve to those subjects, and Inspect shows the mapping.
+- **summary** opens with a task tag: `[reference generation]` for image or video references, `+ audio reference` for audio, and `[video continuation + ...]` when the clip continues existing footage. The **summary** input supplies the short overview the guide asks for (aliases resolve); empty uses the shot prompt. Start the summary with your own `[...]` tag, such as `[keyframe completion + reference generation]`, to replace the automatic one.
+- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits, poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
+- **detailed_description** is the shot prompt. The guide asks for one or two sentences of overall style, then `[Shot 1]`, with later cuts as `[Shot 2] At 00:04.000, ...`, in 350-500 words.
+
+**legacy** is the 1.3.0 layout and the default of the Python API (`assemble`). The **summary** input still replaces its summary there; the continuation is ignored.
+
+**continuation** (video, MiniMax guide only) says whether the clip continues fixed footage, however that footage is supplied (motion context, pinned latents, a leading video guide). `extend` (fixed opening frames), `prepend` (fixed closing frames) or `bridge` (both) adds the `video continuation` tag and an opening sentence asking the model to match that footage. Set it for each run; `none` is the default.
+
+### Image labels: views and close-up details
+
+Label a pack's images with **BExplains Label RefPack Images** (shared collection), one label per line. On a character, item or subject:
+
+- A **view** label (containing `view`, `profile`, `angle`, `full body`, `portrait` or `headshot`) stays in the main list: `shown in <Picture 1> (front view) and <Picture 2> (back view)`.
+- Any other label is a **close-up detail**, cited in the same sentence: `shown in <Picture 1> (front view) and <Picture 2> (back view), with close-ups of the face in <Picture 3> and the left hand in <Picture 4>.` As MiniMax's guide asks, pictures that only define a subject are cited inside its definition; standalone `<Picture N>` entries are for keyframes and composition anchors. Details are also named in the subject's retention line: `fully_preserved - identity, face, hair and body proportions, including the close-up details: face, left hand and earrings.`
+- Start a label with `view:` or `detail:` to override the guess. A leading `the`, `a`, `his`, `her`, `their` or `its` is dropped from detail labels.
+
+Labels on other roles (location, outfit, style, pose, motion, reference) appear in brackets after their picture in the definitions. Aliases in the shot text still expand without labels, and unlabelled packs compile exactly as before.
+
+Label only what a picture shows in close-up; there is no need to list body parts that only appear in full-body views. Accessories that should be addressed on their own (a bag, a hat) are better as an `item` or `outfit` pack.
+
+### Pose references
+
+Add still images with the **pose** role to transfer a body pose, such as a dance hold, without adding the people in the pictures. In the MiniMax guide structure the pose becomes a subject (`<Pose 1>` → `<Subject N>`) marked `attribute_transfer` to the characters in the same shots. In the legacy structure `<Pose 1>` expands to its pictures with a pose-only definition line. Use **motion** for video.
 
 ### Allow Raw Prompt
 
