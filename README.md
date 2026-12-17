@@ -193,10 +193,23 @@ Internal ID: `BExplainsRefPackToH3`.
 | `log_performance` | Log reference sizes and encoding/sampling timing information |
 | `compress_motion` | Present complete video references instead of the default leading window |
 | `allow_raw_prompt` | Allow recognized structured text/JSON to bypass prompt rewriting |
+| `conditioning_cache` | Reuse the encoded prompt pair: `memory + disk` (default), `memory` or `off`. See below |
 
 Outputs, in order: `model`, `positive`, `negative`, `latent`, `reference_map_and_prompt`, `vae`.
 
 The output VAE is the same object supplied at the input. Connecting it to VAEDecode keeps output intent and decoding aligned. The receiver does not VAE-encode generated pixels.
+
+#### Conditioning cache
+
+ComfyUI re-runs the receiver whenever anything upstream of its `model` input changes, such as a LoRA, an attention patch or the sigma shift. Encoding a long reference prompt through the 32B text encoder can take many minutes, although its result depends only on the text encoder and the tokens. The receiver therefore caches the encoded positive/negative pair under a key built from:
+
+- the tokens: the compiled prompt, the negative prompt and every reference image/video tensor;
+- the text encoder: its files (path, size, modification time), loader options, layer, dtype and device;
+- the source code of the encoder's Python modules.
+
+Switching models, model-only LoRAs, samplers or seeds therefore reuses the cached pair. Any change to the compiled prompt or the negative prompt, including one made indirectly by a setting such as `auto_outfit`, encodes again. Reverting the change finds the earlier entry again. Reference latents are attached fresh on every run.
+
+The last two pairs stay in memory. With `memory + disk`, pairs are also saved under the ComfyUI user folder in `bexplains-h3-refpacks/conditioning-cache`, so they survive restarts; the oldest are removed beyond 10 GB (set `BEXPLAINS_H3_COND_CACHE_GB` to change it). A text encoder with hooks is never cached. One with LoRA patches (a LoRA with text-encoder weights loaded at the CLIP), or one whose loader cannot be identified, is cached in memory only, for the current ComfyUI process.
 
 #### Image versus video intent
 
@@ -277,7 +290,7 @@ Character and Item alias counters are independent, while their native Subject ID
 
 ### Roles and aliases
 
-| Add RefPack role | Instruction tag | Native interpretation |
+| Add RefPack role | Instruction tag | Native interpretation (legacy structure; MiniMax guide makes outfit, location, style, pose and motion `<Subject m>` too) |
 | --- | --- | --- |
 | `character` | `<Character n>` | A `<Subject m>` with person identity/appearance guidance |
 | `item` | `<Item n>` | A `<Subject m>` with object shape, material, color and detail guidance |
@@ -285,6 +298,8 @@ Character and Item alias counters are independent, while their native Subject ID
 | `outfit` | `<Outfit n>` | The outfit group's actual Picture slots |
 | `location` | `<Location n>` | The location group's actual Picture slots |
 | `style` | `<Style n>` | The style group's actual Picture slots |
+| `pose` | `<Pose n>` | The pose group's actual Picture slots; a body pose to transfer, not extra people |
+| `keyframe` | `<Keyframe n>` | The keyframe group's actual Picture slots; concrete frames of the clip, positioned by their labels |
 | `motion` | `<Motion n>` | The motion group's actual Video slots |
 | `video` | `<Video n>` | Native video slot; numbered across all video entries |
 | `audio` | `<Audio n>` | Native audio slot |
@@ -316,6 +331,54 @@ Plain instructions are expanded into the format selected by the diffusion model 
 | H3 video architecture | `subject_definitions`, `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music` |
 
 Using the video model for a still image retains its video-architecture prompt format. Output intent and conditioning format are separate decisions.
+
+### Prompt structure: MiniMax guide or legacy
+
+*RefPack to H3* and *Inspect Refpacks* have a **prompt_structure** choice. **MiniMax guide** (the node default) follows MiniMax's reference-mode prompt guide ([`docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md`](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)):
+
+- Every reused visual is a `<Subject N>`: characters, items and subjects keep their IDs; outfits, locations, styles, poses and motion follow in presentation order. `<Location 1>`, `<Outfit 1>`, `<Pose 1>` and so on resolve to those subjects, and Inspect shows the mapping.
+- **summary** opens with a task tag: `[reference generation]` for image or video references, `+ audio reference` for audio, and `[video continuation + ...]` when the clip continues existing footage. The **summary** input supplies the short overview the guide asks for (aliases resolve); empty uses the shot prompt. Start the summary with your own `[...]` tag, such as `[keyframe completion + reference generation]`, to replace the automatic one.
+- **retention_analysis** has one line per reference with the guide's markers: `fully_preserved` for characters, items and locations; `attribute_transfer` for outfits, poses and motion (to the characters in the same shots) and for styles (whole video); `partially_preserved` for source videos; `reference` for audio. The shots come from the `[Shot N]` markers in the prompt: name each subject by its tag or alias in every shot it appears in.
+- **detailed_description** is the shot prompt. The guide asks for one or two sentences of overall style, then `[Shot 1]`, with later cuts as `[Shot 2] At 00:04.000, ...`, in 350-500 words.
+
+**legacy** is the 1.3.0 layout and the default of the Python API (`assemble`). The **summary** input still replaces its summary there; the continuation is ignored.
+
+**continuation** (video, MiniMax guide only) says whether the clip continues fixed footage, however that footage is supplied (motion context, pinned latents, a leading video guide). `extend` (fixed opening frames), `prepend` (fixed closing frames) or `bridge` (both) adds the `video continuation` tag and an opening sentence asking the model to match that footage. Set it for each run; `none` is the default.
+
+### Keyframes: first, last and in-shot frames
+
+Add a pack with role **keyframe** when its images are concrete frames of the clip rather than definitions of a person or place. Label each image with its position (Label RefPack):
+
+| Label | Meaning |
+| --- | --- |
+| `first` / `first of shot 2` | The shot's first frame |
+| `last` / `last of shot 2` | The shot's last frame |
+| `keyframe` / `keyframe of shot 2` | A frame inside the shot |
+
+The shot defaults to 1. Anything after a colon describes the frame as a noun phrase: `first: a woman at the window`. Following MiniMax's guide, the compiler then writes:
+
+- a standalone definition: `<Picture 4> is the first frame of [Shot 1], showing a woman at the window.`
+- a retention line: `<Picture 4> ([Shot 1] first frame): fully_preserved - its composition, framing, subject positions and appearance.`
+- the `[keyframe completion]` task tag in the summary;
+- an anchor sentence in the shot, unless the prompt already names the picture or its alias: `The shot begins from <Picture 4>.` opens the shot (after an `At MM:SS.mmm, ...` sentence), `The shot ends on ...` and `The shot's keyframe corresponds to ...` close it. The summary keeps your text without them.
+
+Positions are tied to shots, as in the guide; there is no timestamp for a keyframe. To place a frame at an exact time, start or end a shot there (`[Shot 2] At 00:03.500, ...`). The picture is a reference, so the timing is an instruction to the model, not a pinned latent frame. Keyframe groups are always kept by **use_only_referenced**, and H3 Image rejects them.
+
+### Image labels: views and close-up details
+
+Label a pack's images with **BExplains Label RefPack (role, alias, images)** (shared collection), one label per line. On a character, item or subject:
+
+- A **view** label (containing `view`, `profile`, `angle`, `full body`, `portrait` or `headshot`) stays in the main list: `shown in <Picture 1> (front view) and <Picture 2> (back view)`.
+- Any other label is a **close-up detail**, cited in the same sentence: `shown in <Picture 1> (front view) and <Picture 2> (back view), with close-ups of the face in <Picture 3> and the left hand in <Picture 4>.` As MiniMax's guide asks, pictures that only define a subject are cited inside its definition; standalone `<Picture N>` entries are for keyframes and composition anchors. Details are also named in the subject's retention line: `fully_preserved - identity, face, hair and body proportions, including the close-up details: face, left hand and earrings.`
+- Start a label with `view:` or `detail:` to override the guess. A leading `the`, `a`, `his`, `her`, `their` or `its` is dropped from detail labels.
+
+Labels on other roles (location, outfit, style, pose, motion, reference) appear in brackets after their picture in the definitions. Aliases in the shot text still expand without labels, and unlabelled packs compile exactly as before.
+
+Label only what a picture shows in close-up; there is no need to list body parts that only appear in full-body views. Accessories that should be addressed on their own (a bag, a hat) are better as an `item` or `outfit` pack.
+
+### Pose references
+
+Add still images with the **pose** role to transfer a body pose, such as a dance hold, without adding the people in the pictures. In the MiniMax guide structure the pose becomes a subject (`<Pose 1>` → `<Subject N>`) marked `attribute_transfer` to the characters in the same shots. In the legacy structure `<Pose 1>` expands to its pictures with a pose-only definition line. Use **motion** for video.
 
 ### Allow Raw Prompt
 

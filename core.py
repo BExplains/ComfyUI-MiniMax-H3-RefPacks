@@ -182,7 +182,7 @@ def select_references(references, prompt, use_only_referenced=False):
         role = group["role"]
         if gi in subjects:
             tags[f"<Subject {subjects[gi]}>"] = gi
-        if role in ("character", "item", "motion", "outfit", "location", "style"):
+        if role in ("character", "item", "motion", "outfit", "location", "style", "pose", "keyframe"):
             tags[f"<{role.title()} {group['role_id']}>"] = gi
         if group.get("alias"):
             tag = f"<{group['alias']}>"
@@ -198,6 +198,8 @@ def select_references(references, prompt, use_only_referenced=False):
         if token.casefold() not in canonical_tags:
             raise ValueError(f"Prompt refers to missing {token}. Check the reference map or alias spelling.")
     selected = {tags[canonical_tags[token.casefold()]] for token in tokens} if use_only_referenced else set(range(len(groups)))
+    # keyframes are frames of the clip, not content the prompt picks: always keep them
+    selected |= {i for i, g in enumerate(groups) if g["role"] == "keyframe"}
     indices = [i for i in range(len(groups)) if i in selected]
     result = dict(references, groups=[dict(groups[i]) for i in indices])
     # Freeze legacy inferred subject IDs before removing groups.
@@ -217,7 +219,7 @@ def select_references(references, prompt, use_only_referenced=False):
         role = groups[gi]["role"]
         if gi in subjects:
             remap[tag] = f"<Subject {subjects[gi]}>"
-        elif role in ("outfit", "location", "style", "motion"):
+        elif role in ("outfit", "location", "style", "motion", "pose", "keyframe"):
             remap[tag] = f"<{role.title()} {groups[gi]['role_id']}>"
         else:
             remap[tag] = " and ".join(new_labels[gi])
@@ -236,11 +238,279 @@ def select_references(references, prompt, use_only_referenced=False):
     return result, resolved, "\n".join(report) if use_only_referenced or aliases else ""
 
 
-def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False):
-    references, prompt, selection_report = select_references(references, prompt)
+# LOCAL PATCH (2026-12-04, jjdejong): the stock compiler always wrote "No dialogue." as the whole
+# overall_soundscape and "No music is requested." with no override, so compiled prompts could not ask
+# for breathing, footsteps or music. Default to the non-verbal sounds of the action and accept optional
+# soundscape/music text. They ride along with the prompt through select_references (joined by
+# sentinels) so workflow aliases resolve and "use only referenced" sees their tags too.
+# An empty music section is "N/A", as in MiniMax's own examples: even "No music is requested." names
+# music, and some generations then add a score.
+DEFAULT_MUSIC = "N/A"
+DEFAULT_SOUNDSCAPE = ("Natural ambient sound of the setting and the physical sounds of the action, such as "
+                      "footsteps, fabric movement and breathing. No speech.")
+# With <d> dialogue in the prompt, "No speech." would contradict it; the guide keeps dialogue in
+# detailed_description only, so the soundscape then just leaves speech out.
+DEFAULT_SOUNDSCAPE_WITH_DIALOGUE = ("Natural ambient sound of the setting and the physical sounds of the action, "
+                                    "such as footsteps, fabric movement and breathing.")
+DIALOGUE = re.compile(r"<d>.*?(?:</d>|$)", re.S)
+
+
+def without_dialogue(text):
+    """The prompt as a summary fallback: <d> dialogue stays in detailed_description only.
+
+    Each line is cut out ("says, <d>[English] Hi.</d> She smiles." -> "says. She smiles."),
+    so the model is not asked to speak it twice."""
+    if not DIALOGUE.search(text):
+        return text
+    text = re.sub(r"[,:]?\s*<d>.*?(?:</d>|$)", ".", text, flags=re.S)
+    text = re.sub(r"\.\s*([,;])", r"\1", text)  # "shouts, <d>...</d>, then" -> "shouts, then"
+    text = re.sub(r"\.(?:\s*[.:!?])+", ".", text)
+    return re.sub(r"[ \t]{2,}", " ", text).strip()
+_SECTION_SEP = "\n\u241e{}\u241e\n"
+_SECTIONS = ("summary", "soundscape", "music")
+
+
+def join_sections(prompt, soundscape="", music="", summary=""):
+    """One string for select_references, so aliases resolve and filtering sees every section; split_sections undoes it."""
+    values = {"summary": summary, "soundscape": soundscape, "music": music}
+    if not any((v or "").strip() for v in values.values()):
+        return prompt
+    return prompt + "".join(_SECTION_SEP.format(name.upper()) + (values[name] or "") for name in _SECTIONS)
+
+
+def split_sections(text):
+    """(prompt, {"summary", "soundscape", "music"}) from join_sections' output."""
+    sections = dict.fromkeys(_SECTIONS, "")
+    first = _SECTION_SEP.format(_SECTIONS[0].upper())
+    if first not in text:
+        return text, sections
+    text, rest = text.split(first, 1)
+    for name, following in zip(_SECTIONS, _SECTIONS[1:] + (None,)):
+        if following:
+            sections[name], rest = rest.split(_SECTION_SEP.format(following.upper()), 1)
+        else:
+            sections[name] = rest
+    return text, {k: v.strip() for k, v in sections.items()}
+
+
+# LOCAL PATCH (2026-12-04, jjdejong): MiniMax's reference-mode prompt guide
+# (MiniMaxAI/MiniMax-H3, docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md) gives the six sections distinct jobs:
+# a short summary opening with a [task type] tag, retention_analysis lines with fixed markers
+# (fully_preserved, attribute_transfer, ...), and every reused visual (location, outfit, style, pose,
+# motion) defined as a <Subject N>. The "MiniMax guide" structure follows it; "legacy" is the 1.3.0 output.
+GUIDE_FORMAT = "MiniMax guide"
+LEGACY_FORMAT = "legacy"
+PROMPT_STRUCTURES = (GUIDE_FORMAT, LEGACY_FORMAT)
+CONTINUATIONS = ("none", "extend", "prepend", "bridge")
+CONTINUATION_TEXT = {
+    "extend": "The video continues existing footage whose opening frames are already fixed. Match that footage's "
+              "camera position, framing, subject positions, lighting and motion at the start, then continue the action without a cut.",
+    "prepend": "The video leads into existing footage whose closing frames are already fixed. Converge smoothly into that "
+               "footage's camera position, framing, subject positions, lighting and motion by the end, without a cut.",
+    "bridge": "The video bridges two pieces of existing footage whose opening and closing frames are already fixed. "
+              "Continue smoothly from the opening footage and converge into the closing footage, without a cut.",
+}
+GUIDE_SUBJECT_ROLES = ("outfit", "location", "style", "pose", "motion")
+ROLE_ORDER = {"subject": 0, "character": 0, "item": 0, "outfit": 1, "location": 2, "style": 3, "pose": 3,
+              "reference": 3, "keyframe": 3, "video": 4, "motion": 4, "audio": 5}
+
+
+def presentation_order(references, subjects):
+    return sorted(enumerate(references["groups"]), key=lambda pair: (ROLE_ORDER[pair[1]["role"]], subjects.get(pair[0], pair[1]["role_id"])))
+
+
+def guide_subject_numbers(references):
+    """Subject IDs for the guide structure: characters/items/subjects keep theirs, other reused visuals follow."""
+    numbers = dict(subject_numbers(references))
+    used = set(numbers.values())
+    for gi, group in presentation_order(references, numbers):
+        if group["role"] in GUIDE_SUBJECT_ROLES:
+            numbers[gi] = next(i for i in range(1, len(used) + 2) if i not in used)
+            used.add(numbers[gi])
+    return numbers
+
+
+def shot_mentions(text):
+    """{native tag: [shot numbers]}; text before the first [Shot N] counts as shot 1."""
+    parts = re.split(r"\[Shot (\d+)\]", text)
+    found = {}
+    for number, segment in [(1, parts[0])] + [(int(parts[i]), parts[i + 1]) for i in range(1, len(parts), 2)]:
+        for tag in re.findall(r"<(?:Subject|Picture|Video|Audio) \d+>", segment):
+            found.setdefault(tag, [])
+            if number not in found[tag]:
+                found[tag].append(number)
+    return found
+
+
+# LOCAL PATCH (2026-12-08, jjdejong): optional per-image labels from the shared pack's Label RefPack
+# Images node. On a person, object or subject, a "view" label (front view, profile, full body ...) stays
+# in the main list of pictures; any other label is a close-up detail (face, left hand, mouth, earrings),
+# defined as a close-up of that subject and named in its retention line. Other roles show labels in
+# brackets. Unlabelled packs compile exactly as before.
+VIEW_LABEL = re.compile(r"\b(?:view|profile|angle|full[- ]?(?:body|length)|half[- ]body|upper[- ]body|"
+                        r"head[- ]to[- ]toe|portrait|headshot)\b|3/4", re.I)
+
+
+def image_label(entry):
+    """("view" | "detail" | None, label text) for one pack entry; a 'view:' or 'detail:' prefix decides."""
+    label = (entry.get("label") or "").strip()
+    if not label:
+        return None, ""
+    forced = re.match(r"(view|detail)\s*:\s*", label, re.I)
+    if forced:
+        return forced.group(1).lower(), label[forced.end():].strip()
+    return ("view" if VIEW_LABEL.search(label) else "detail"), label
+
+
+def _bracketed(group, ls):
+    """Each picture tag, followed by its label in brackets when it has one."""
+    out = []
+    for entry, tag in zip(group["entries"], ls):
+        text = image_label(entry)[1]
+        out.append(f"{tag} ({text})" if text else tag)
+    return out
+
+
+def _views_and_details(group, ls):
+    """(view tags with labels, [(tag, detail label)]) for a subject group."""
+    views, details = [], []
+    for entry, tag in zip(group["entries"], ls):
+        kind, text = image_label(entry)
+        if kind == "detail" and text:
+            details.append((tag, re.sub(r"^(?:the|a|an|his|her|their|its)\s+", "", text, flags=re.I)))
+        else:
+            views.append(f"{tag} ({text})" if text else tag)
+    return views, details
+
+
+def _close_ups(details):
+    """"close-ups of the face in <Picture 3> and the left hand in <Picture 4>": cited inside the subject's
+    definition, as the guide asks for pictures that only define a subject (standalone <Picture N> entries
+    are for keyframes and composition anchors)."""
+    return ("a close-up" if len(details) == 1 else "close-ups") + " of " + _and(f"the {text} in {tag}" for tag, text in details)
+
+
+def _detail_note(texts):
+    return f", including the close-up details: {_and(texts)}" if texts else ""
+
+
+# LOCAL PATCH (2026-12-08, jjdejong): the keyframe role. MiniMax's guide (sections 2.2, 3, 4.1 and 5.3)
+# gives a picture that is a concrete frame of the clip a standalone <Picture N> definition ("<Picture 2> is
+# the first frame of [Shot 1], ..."), a retention line "<Picture 2> ([Shot 1] first frame): fully_preserved",
+# the [keyframe completion] task tag, and an anchor phrase in the shot ("the shot begins from <Picture 1>").
+# Positions are tied to shots, not to timestamps; each image's label gives its position.
+KEYFRAME_LABEL = re.compile(r"^(first|last|key)(?:\s*frame)?(?:\s+(?:of\s+)?\[?shot\s+(\d+)\]?)?\s*(?:[:,]\s*(.*))?$", re.I)
+KEYFRAME_WORDING = {"first": ("the first frame of {shot}", "{shot} first frame", "The shot begins from {tag}."),
+                    "last": ("the last frame of {shot}", "{shot} last frame", "The shot ends on {tag}."),
+                    "key": ("a keyframe of {shot}", "{shot} keyframe", "The shot's keyframe corresponds to {tag}.")}
+
+
+def keyframe_position(entry, group_name):
+    """(first | last | key, shot number, description) from a keyframe image's label."""
+    match = KEYFRAME_LABEL.match((entry.get("label") or "").strip())
+    if not match:
+        raise ValueError(f"Keyframe pack {group_name}: label each image with its position, e.g. 'first', 'last of shot 2' "
+                         "or 'keyframe of shot 1: she reaches the door' (Label RefPack).")
+    return match.group(1).lower(), int(match.group(2) or 1), (match.group(3) or "").strip()
+
+
+def _anchor_keyframes(text, anchors):
+    """Append the guide's anchor sentence to each keyframe's shot, unless the text already names the picture."""
+    parts = re.split(r"(\[Shot \d+\])", text)
+    shots = {int(m) for m in re.findall(r"\[Shot (\d+)\]", text)}
+    for tag, position, shot, _ in anchors:
+        if tag in text:
+            continue
+        if shot != 1 and shot not in shots:
+            raise ValueError(f"Keyframe {tag} belongs to [Shot {shot}], but the prompt has no [Shot {shot}].")
+        sentence = KEYFRAME_WORDING[position][2].format(tag=tag)
+        # shot 1 without its own marker is the text before the first marker (or the whole text)
+        index = parts.index(f"[Shot {shot}]") + 1 if shot in shots else 0
+        body = parts[index]
+        if position == "first":
+            # open the shot with it; a cut's "At MM:SS.mmm, ..." sentence stays first, as the guide lays shots out
+            lead = re.match(r"\s*At \d+:\d+(?:\.\d+)?,[^.]*\.\s*", body) or re.match(r"\s*", body)
+            head, rest = body[:lead.end()], body[lead.end():]
+            parts[index] = head.rstrip() + (" " if head.strip() or index else "") + sentence + (" " + rest if rest else "")
+        else:
+            stripped = body.rstrip()
+            parts[index] = stripped + (" " if stripped else "") + sentence + body[len(stripped):]
+    return "".join(parts)
+
+
+def _and(items):
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects, guide_ids,
+                 item_ids, character_ids, wearer_ids, retention, transfers, labels, counters, details=None, keyframes=(), plain=None):
+    """summary, retention_analysis and detailed_description as MiniMax's reference-mode guide lays them out."""
+    shots = shot_mentions(text)
+    def where(tag):
+        return ", ".join(f"[Shot {n}]" for n in shots.get(tag, [1]))
+    lines = []
+    for gi, group in presentation_order(references, subjects):
+        role = group["role"]
+        if gi in guide_ids:
+            sid = guide_ids[gi]
+            tag = f"<Subject {sid}>"
+            if sid in transfers:
+                present = set(shots.get(tag, [1]))
+                targets = [i for i in sorted(wearer_ids) if present & set(shots.get(f"<Subject {i}>", [1]))] or sorted(wearer_ids)
+                target = _and([f"<Subject {i}>" for i in targets]) if targets else "the target subject"
+                keep = ("the target keeps its defined identity and physique." if len(targets) < 2 else
+                        "the targets keep their defined identities and physiques.")
+                lines.append(f"{tag} (transferred to {target} in {where(tag)}): attribute_transfer - {transfers[sid].format(keep=keep)}")
+            elif retention.get(sid) == "STYLE":
+                lines.append(f"{tag} (applied to the whole video): attribute_transfer - aesthetic, colors, lighting and rendering only.")
+            elif sid in retention:
+                lines.append(f"{tag} (appears in {where(tag)}): {retention[sid]}")
+            elif sid in item_ids:
+                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - shape, proportions, colors, materials and distinctive details{_detail_note((details or {}).get(sid))}.")
+            elif sid in character_ids:
+                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - identity, face, hair and body proportions{_detail_note((details or {}).get(sid))}.")
+            else:
+                lines.append(f"{tag} (appears in {where(tag)}): fully_preserved - defining visual features{_detail_note((details or {}).get(sid))}.")
+        elif role == "video":
+            for tag in _bracketed(group, [labels[(gi, ei)] for ei in range(len(group["entries"]))]):
+                lines.append(f"{tag} (movement and temporal structure): partially_preserved - its performance, movement and timing guide the target video.")
+        elif role == "audio":
+            for ei in range(len(group["entries"])):
+                lines.append(f"{labels[(gi, ei)]}: reference - used as described in the shot instruction.")
+    for tag, position, shot, _ in keyframes:
+        lines.append(f"{tag} ({KEYFRAME_WORDING[position][1].format(shot=f'[Shot {shot}]')}): fully_preserved - "
+                     "its composition, framing, subject positions and appearance.")
+    tags = (["video continuation"] if continuation != "none" else []) + (
+        ["keyframe completion"] if keyframes else []) + (
+        ["reference generation"] if counters["image"] > len(keyframes) or counters["video"] else []) + (
+        ["audio reference"] if counters["audio"] else [])
+    if summary and re.match(r"\s*\[(?!Shot \d)[^\]]+\]", summary):
+        head = summary.strip()  # the user chose the task types
+    else:
+        head = (f"[{' + '.join(tags)}] " if tags else "") + (summary or without_dialogue(plain or text))
+    detailed = (CONTINUATION_TEXT[continuation] + "\n\n" if continuation != "none" else "") + text
+    return ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + head
+            + "\n\nretention_analysis:\n" + ("\n".join(lines) or "Preserve the explicitly referenced visual content.")
+            + "\n\ndetailed_description:\n" + detailed
+            + "\n\noverall_soundscape:\n" + soundscape + "\n\nnon_diegetic_music:\n" + music)
+
+
+def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False, soundscape="", music="",
+             summary="", prompt_structure=LEGACY_FORMAT, continuation="none"):
+    if prompt_structure not in PROMPT_STRUCTURES:
+        raise ValueError(f"Prompt structure must be one of: {', '.join(PROMPT_STRUCTURES)}.")
+    if continuation not in CONTINUATIONS:
+        raise ValueError(f"Continuation must be one of: {', '.join(CONTINUATIONS)}.")
+    guide = prompt_structure == GUIDE_FORMAT
+    references, prompt, selection_report = select_references(references, join_sections(prompt, soundscape, music, summary))
+    prompt, sections = split_sections(prompt)
+    soundscape, music, summary = sections["soundscape"], sections["music"], sections["summary"]
     ordered = list(reference_layout(references))
     if task not in ("h3_image", "h3_video"):
         raise ValueError("Unsupported receiving model family.")
+    if task == "h3_image" and any(g["role"] == "keyframe" for g in references["groups"]):
+        raise ValueError("Keyframe references are frames of a video clip. Remove them for H3 Image.")
     if task == "h3_image" and any(e["kind"] != "image" for g in references["groups"] for e in g["entries"]):
         raise ValueError("H3 Image accepts still-image references only. Remove motion/video and audio packs; still-image packs work with either H3 model.")
     # H3's native Ref2VA presentation is images, then videos, then audio.
@@ -265,55 +535,102 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False)
     definitions, outfit_aliases, location_aliases, report, subject_ids = [], {}, {}, [], set()
     typed_aliases, item_ids, wearer_ids, character_ids = {}, set(), set(), set()
     subjects = subject_numbers(references)
-    outfit_labels = set()
-    presentation_order = sorted(enumerate(references["groups"]), key=lambda pair: ({"subject": 0, "character": 0, "item": 0, "outfit": 1, "location": 2, "style": 3, "reference": 3, "video": 4, "motion": 4, "audio":5}[pair[1]["role"]], subjects.get(pair[0], pair[1]["role_id"])))
-    for gi, g in presentation_order:
+    guide_ids = guide_subject_numbers(references) if guide else subjects
+    outfit_labels, retention, transfers, subject_details, keyframes = set(), {}, {}, {}, []
+    for gi, g in presentation_order(references, subjects):
         ls = [labels[(gi, ei)] for ei in range(len(g["entries"]))]
+        described = _bracketed(g, ls)
         report.append(f"{g['role']} {g['role_id']}: {g['name']} -> {', '.join(ls)}")
+        if guide and g["role"] in GUIDE_SUBJECT_ROLES:
+            sid = guide_ids[gi]
+            alias = f"<{g['role'].title()} {g['role_id']}>"
+            subject_ids.add(sid)
+            typed_aliases[alias] = f"<Subject {sid}>"
+            report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
+            shown = " and ".join(described)
+            if g["role"] == "outfit":
+                outfit_aliases[alias] = f"<Subject {sid}>"
+                outfit_labels.update(ls)
+                definitions.append(f"<Subject {sid}> is the outfit shown in {shown}. It defines clothing only, not an additional person.")
+                transfers[sid] = "the clothing only; {keep}"
+            elif g["role"] == "location":
+                definitions.append(f"<Subject {sid}> is the location shown in {shown}, defining its environment and architecture.")
+                retention[sid] = "fully_preserved - environment and architecture."
+            elif g["role"] == "style":
+                definitions.append(f"<Subject {sid}> is the visual style shown in {shown}: its aesthetic, colors, lighting and rendering, not its content.")
+                retention[sid] = "STYLE"
+            elif g["role"] == "pose":
+                definitions.append(f"<Subject {sid}> is the body pose shown in {shown}: body arrangement, contacts, balance and limb placement only, not the people, clothing or setting in the pictures.")
+                transfers[sid] = "the pose only; {keep}"
+            else:
+                definitions.append(f"<Subject {sid}> is the motion in {shown}: movement, poses and timing only, not the performer's appearance.")
+                transfers[sid] = "the motion only; {keep}"
+            continue
         if g["role"] in ("subject", "character", "item"):
             sid = subjects[gi]
             subject_ids.add(sid)
+            views, details = _views_and_details(g, ls)
+            subject_details[sid] = [text for _, text in details]
+            shown = " and ".join(views)
+            if details:
+                shown = f"{shown}, with {_close_ups(details)}" if views else _close_ups(details)
             if g["role"] == "character":
                 alias = f"<Character {g['role_id']}>"
                 typed_aliases[alias] = f"<Subject {sid}>"
                 report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
                 wearer_ids.add(sid)
                 character_ids.add(sid)
-                definitions.append(f"<Subject {sid}> is one person whose identity, facial features, hairstyle and body proportions are shown in {' and '.join(ls)}. These pictures show the same person.")
+                definitions.append(f"<Subject {sid}> is one person whose identity, facial features, hairstyle and body proportions are shown in {shown}. These pictures show the same person.")
             elif g["role"] == "item":
                 alias = f"<Item {g['role_id']}>"
                 typed_aliases[alias] = f"<Subject {sid}>"
                 report[-1] = f"{alias} -> <Subject {sid}>: {g['name']} -> {', '.join(ls)}"
                 item_ids.add(sid)
-                definitions.append(f"<Subject {sid}> is one object shown in {' and '.join(ls)}. These pictures show the same item; preserve its shape, proportions, colors, materials and distinctive details.")
+                definitions.append(f"<Subject {sid}> is one object shown in {shown}. These pictures show the same item; preserve its shape, proportions, colors, materials and distinctive details.")
             else:
                 wearer_ids.add(sid)
-                definitions.append(f"<Subject {sid}> is one subject shown in {' and '.join(ls)}. These pictures show the same subject; preserve its defining visual features.")
+                definitions.append(f"<Subject {sid}> is one subject shown in {shown}. These pictures show the same subject; preserve its defining visual features.")
         elif g["role"] == "outfit":
             alias = f"<Outfit {g['role_id']}>"
             outfit_aliases[alias] = " and ".join(ls)
             outfit_labels.update(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} supplies the same outfit reference; it does not define an additional person.")
+            definitions.append(f"{' and '.join(described)} supplies the same outfit reference; it does not define an additional person.")
         elif g["role"] == "location":
             alias = f"<Location {g['role_id']}>"
             location_aliases[alias] = "the location shown in " + " and ".join(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} defines the same location, environment and architecture.")
+            definitions.append(f"{' and '.join(described)} defines the same location, environment and architecture.")
         elif g["role"] == "style":
             alias = f"<Style {g['role_id']}>"
             typed_aliases[alias] = " and ".join(ls)
             report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            definitions.append(f"{' and '.join(ls)} supplies the visual style reference; use its aesthetic, colors, lighting and rendering style as requested, without defining an additional subject.")
+            definitions.append(f"{' and '.join(described)} supplies the visual style reference; use its aesthetic, colors, lighting and rendering style as requested, without defining an additional subject.")
+        elif g["role"] == "pose":
+            alias = f"<Pose {g['role_id']}>"
+            typed_aliases[alias] = " and ".join(ls)
+            report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
+            definitions.append(f"{' and '.join(described)} supplies a body pose to transfer: body arrangement, contacts, balance and limb placement only, not the people, clothing or setting in the pictures.")
+        elif g["role"] == "keyframe":
+            alias = f"<Keyframe {g['role_id']}>"
+            typed_aliases[alias] = " and ".join(ls)
+            report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
+            for entry, tag in zip(g["entries"], ls):
+                position, shot, what = keyframe_position(entry, g["name"])
+                keyframes.append((tag, position, shot, what))
+                definitions.append(f"{tag} is {KEYFRAME_WORDING[position][0].format(shot=f'[Shot {shot}]')}"
+                                   + (f", showing {what}" if what else "") + ".")
+        elif g["role"] == "reference" and guide:
+            definitions.append(f"{' and '.join(described)} is a general reference; use it as described in the shot instruction.")
         elif g["role"] in ("video", "motion"):
             if g["role"] == "motion":
                 alias = f"<Motion {g['role_id']}>"
                 typed_aliases[alias] = " and ".join(ls)
                 report[-1] = f"{alias}: {g['name']} -> {', '.join(ls)}"
-            for label in ls:
+            for label in described:
                 definitions.append(f"{label} supplies the requested motion, poses, movement and temporal structure for the target subject." if g["role"] == "motion" else f"{label} supplies the source performance, movement and temporal structure.")
         elif g["role"] == "audio":
-            for label in ls:
+            for label in described:
                 definitions.append(f"{label} supplies an audio reference; use it as requested in the shot instruction.")
     if not prompt.strip():
         raise ValueError("Enter a shot prompt.")
@@ -327,34 +644,51 @@ def assemble(references, prompt, task, auto_outfit=True, allow_raw_prompt=False)
             raise ValueError("<Picture N> requires exactly one outfit group. Use <Outfit 1>, <Outfit 2>, etc. for multiple outfits.")
         text = text.replace("<Picture N>", next(iter(outfit_aliases.values())))
     explicit_outfit = any(alias in text for alias in outfit_aliases) or any(label in text for label in outfit_labels)
-    for alias, actual in {**typed_aliases, **outfit_aliases, **location_aliases}.items():
-        text = text.replace(alias, actual)
-    unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style) \d+>", text)
-    if unknown_role:
-        raise ValueError(f"Prompt refers to missing {unknown_role.group(0)}. Check the reference map.")
+    def expand(value, where):
+        for alias, actual in {**typed_aliases, **outfit_aliases, **location_aliases}.items():
+            value = value.replace(alias, actual)
+        unknown_role = re.search(r"<(Character|Item|Motion|Outfit|Location|Style|Pose|Keyframe) \d+>", value)
+        if unknown_role:
+            raise ValueError(f"{where} refers to missing {unknown_role.group(0)}. Check the reference map.")
+        return value
+    text = expand(text, "Prompt")
+    soundscape = expand(soundscape, "Soundscape") if soundscape else ""
+    music = expand(music, "Music") if music else ""
+    summary = expand(summary, "Summary") if summary else ""
     if auto_outfit and len(outfit_aliases) == 1 and len(wearer_ids) == 1 and not explicit_outfit:
-        if item_ids:
+        if guide:
+            text = text.rstrip(" .") + f", wearing the outfit {next(iter(outfit_aliases.values()))}."
+        elif item_ids:
             text = text.rstrip() + f" <Subject {next(iter(wearer_ids))}> is wearing the outfit in {next(iter(outfit_aliases.values()))}."
         else:
             text = text.rstrip(" .") + f", wearing the outfit in {next(iter(outfit_aliases.values()))}."
     all_labels = set(labels.values())
-    for kind, number in re.findall(r"<(Picture|Video|Audio|Subject) (\d+)>", text):
+    for kind, number in re.findall(r"<(Picture|Video|Audio|Subject) (\d+)>", " ".join((text, soundscape, music, summary))):
         if (kind == "Subject" and int(number) not in subject_ids) or (kind != "Subject" and f"<{kind} {number}>" not in all_labels):
             raise ValueError(f"Prompt refers to missing <{kind} {number}>. Check the reference map.")
     if task == "h3_video":
-        soundscape = ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else "No dialogue.")
-        music = ("Use referenced music only as requested in the shot instruction." if counters['audio'] else "No music is requested.")
+        plain = text  # the summary falls back to the prompt without the keyframe anchor sentences
+        text = _anchor_keyframes(text, keyframes)
+        soundscape = soundscape or ("Follow the shot instruction for referenced audio, speech and music." if counters['audio'] else DEFAULT_SOUNDSCAPE_WITH_DIALOGUE if DIALOGUE.search(text) else DEFAULT_SOUNDSCAPE)
+        music = music or ("Use referenced music only as requested in the shot instruction." if counters['audio'] else DEFAULT_MUSIC)
         subject_retention = "\n".join(
-            f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details."
+            f"<Subject {i}>: preserve object identity, shape, proportions, colors, materials and distinctive details{_detail_note(subject_details.get(i))}."
             if i in item_ids else
-            f"<Subject {i}>: preserve identity, face, hair and body proportions; apply an explicitly referenced outfit where requested."
+            f"<Subject {i}>: preserve identity, face, hair and body proportions{_detail_note(subject_details.get(i))}; apply an explicitly referenced outfit where requested."
             if i in character_ids else
-            f"<Subject {i}>: preserve defining visual features; apply an explicitly referenced outfit where requested."
+            f"<Subject {i}>: preserve defining visual features{_detail_note(subject_details.get(i))}; apply an explicitly referenced outfit where requested."
             for i in sorted(subject_ids))
-        compiled = ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + text
-                    + "\n\nretention_analysis:\n" + (subject_retention or "Preserve the explicitly referenced visual content.")
-                    + "\n\ndetailed_description:\n" + text
-                    + "\n\noverall_soundscape:\n" + soundscape + "\n\nnon_diegetic_music:\n" + music)
+        subject_retention = "\n".join(filter(None, [subject_retention] + [
+            f"{tag}: reproduce as {KEYFRAME_WORDING[position][0].format(shot=f'[Shot {shot}]')}." for tag, position, shot, _ in keyframes]))
+        if guide:
+            compiled = _guide_video(definitions, text, summary, soundscape, music, continuation, references, subjects,
+                                    guide_ids, item_ids, character_ids, wearer_ids, retention, transfers, labels, counters,
+                                    subject_details, keyframes, plain)
+        else:
+            compiled = ("subject_definitions:\n" + "\n".join(definitions) + "\n\nsummary:\n" + (summary or without_dialogue(plain))
+                        + "\n\nretention_analysis:\n" + (subject_retention or "Preserve the explicitly referenced visual content.")
+                        + "\n\ndetailed_description:\n" + text
+                        + "\n\noverall_soundscape:\n" + soundscape + "\n\nnon_diegetic_music:\n" + music)
     else:
         compiled = "subject_definitions:\n" + "\n".join(definitions) + "\n\ndescription:\n" + text
     return compiled, blocks, items, (selection_report + "\n" if selection_report else "") + "\n".join(report)
