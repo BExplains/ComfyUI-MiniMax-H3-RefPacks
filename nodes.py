@@ -443,7 +443,7 @@ class BExplainsInspectRefPacks:
         subjects = subject_numbers(references)
         for gi,g in enumerate(references['groups']):
             tags=[label for index,_,_,label in layout if index == gi]
-            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style"}.get(g['role'])
+            alias={"subject":"Subject","character":"Character","item":"Item","motion":"Motion","outfit":"Outfit","location":"Location","style":"Style","reference":"Reference"}.get(g['role'])
             title=f"<{alias} {g['role_id']}>" if alias else f"{g['role']} {g['role_id']}"
             subject = f"<Subject {subjects[gi]}> -> " if g["role"] in ("character", "item") else ""
             if g.get("alias"):

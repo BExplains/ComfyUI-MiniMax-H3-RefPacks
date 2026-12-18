@@ -27,7 +27,7 @@ Prepare your characters, objects, outfits, locations, motion clips and audio onc
 
 The collection builds on **[BExplains RefPacks](https://github.com/BExplains/ComfyUI-RefPacks)**, which supplies individual pack loading/saving, reference grouping and self-contained scene files. Install both packages alongside each other.
 
-**Version 1.4.0.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
+**Version 1.4.1.** The shared package's Flux 2 and LTXV adapters remain experimental testing integrations. This collection handles H3-specific preparation, prompt formats, temporal rules and output intent.
 
 ## Contents
 
@@ -76,7 +76,7 @@ comfy node install bexplains-h3-refpacks
 
 [Registry listing](https://registry.comfy.org/publishers/bexplains/nodes/bexplains-h3-refpacks). New releases must complete registry security processing before an active release is available.
 
-The H3 collection requires the shared **BExplains RefPacks 1.4.0 or newer** custom-node package. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
+The H3 collection requires the shared **BExplains RefPacks 1.4.2 or newer** custom-node package for the `picture` role. Install it separately; Python dependency installation does not install the companion node pack. Keep only one installed copy of each package, then restart ComfyUI.
 
 ### Install from source
 
@@ -288,9 +288,11 @@ Character and Item alias counters are independent, while their native Subject ID
 | `motion` | `<Motion n>` | The motion group's actual Video slots |
 | `video` | `<Video n>` | Native video slot; numbered across all video entries |
 | `audio` | `<Audio n>` | Native audio slot |
-| `reference` | `<Picture n>` for images | General visual reference, without a prescribed subject definition |
+| `picture` | `<Picture n>` | Generic image, addressed by its native Picture slot |
+| `reference` | `<Reference n>` | General image, video or audio group; expands to its actual Picture, Video or Audio slots |
 
 Multiple views within one Character or Item group define one subject. Multiple videos within a Motion group expand to all of that group's Video slots. Native reference presentation orders images first, then videos, then audio.
+`<Reference n>` numbers groups, while `<Picture n>` numbers individual image entries across all roles. A reference group with multiple entries expands to every mapped native slot. Use the inspector to see both numbers. Raw structured prompts bypass this expansion and use native slots directly.
 
 For example:
 
